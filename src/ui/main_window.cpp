@@ -27,6 +27,7 @@
 #include <QUrl>
 #include <QVBoxLayout>
 #include <algorithm>
+#include <cmath>
 
 #include "core/db/folder_repo.hpp"
 #include "core/db/art_repo.hpp"
@@ -78,6 +79,41 @@ MainWindow::MainWindow(AppServices& app, QSettings& settings, QWidget* parent)
   resize(1280, 780);
   build_ui();
   build_menus();
+#ifdef BH_HAS_MPRIS
+  MprisCallbacks mpris_callbacks;
+  mpris_callbacks.play = [this] {
+    if (app_.engine.state() == PlayState::Paused) app_.controller.toggle_pause();
+    else if (app_.engine.state() == PlayState::Stopped) {
+      const auto queue = app_.controller.snapshot();
+      if (!queue.entries.empty()) app_.controller.play_entry(queue.entries.front().entry_id);
+    }
+  };
+  mpris_callbacks.pause = [this] { if (app_.engine.state() == PlayState::Playing) app_.controller.toggle_pause(); };
+  mpris_callbacks.play_pause = [this] {
+    if (app_.engine.state() == PlayState::Stopped) {
+      const auto queue = app_.controller.snapshot();
+      if (!queue.entries.empty()) app_.controller.play_entry(queue.entries.front().entry_id);
+    } else app_.controller.toggle_pause();
+  };
+  mpris_callbacks.stop = [this] { app_.controller.stop(); };
+  mpris_callbacks.next = [this] { app_.controller.next(); };
+  mpris_callbacks.previous = [this] { app_.controller.previous(); };
+  mpris_callbacks.raise = [this] { showNormal(); raise(); activateWindow(); };
+  mpris_callbacks.seek = [this](std::chrono::milliseconds pos) {
+    app_.engine.seek(pos);
+#ifdef BH_HAS_MPRIS
+    if (mpris_) mpris_->notify_seeked(pos);
+#endif
+  };
+  mpris_callbacks.set_volume = [this](double value) {
+    const int percent = static_cast<int>(std::lround(std::sqrt(std::clamp(value, 0.0, 1.0)) * 100.0));
+    transport_->set_volume_percent(percent);
+    app_.engine.set_volume(slider_to_gain(percent));
+  };
+  mpris_callbacks.set_shuffle = [this](bool on) { app_.controller.set_shuffle(on); };
+  mpris_callbacks.set_repeat = [this](RepeatMode mode) { app_.controller.set_repeat(mode); };
+  mpris_ = std::make_unique<MprisBridge>(std::move(mpris_callbacks), this);
+#endif
   restore_settings();
 
   reload_timer_.setSingleShot(true);
@@ -425,7 +461,13 @@ void MainWindow::build_ui() {
   connect(transport_, &TransportBar::playPauseClicked, this, [&ctl] { ctl.toggle_pause(); });
   connect(transport_, &TransportBar::stopClicked, this, [&ctl] { ctl.stop(); });
   connect(transport_, &TransportBar::seekRequested, this,
-          [this](qint64 ms) { app_.engine.seek(std::chrono::milliseconds(ms)); });
+          [this](qint64 ms) {
+            const auto pos = std::chrono::milliseconds(ms);
+            app_.engine.seek(pos);
+#ifdef BH_HAS_MPRIS
+            if (mpris_) mpris_->notify_seeked(pos);
+#endif
+          });
   connect(transport_, &TransportBar::volumeChanged, this,
           [this](int pct) { app_.engine.set_volume(slider_to_gain(pct)); });
   connect(transport_, &TransportBar::shuffleToggled, this, [&ctl](bool on) { ctl.set_shuffle(on); });
@@ -897,11 +939,23 @@ void MainWindow::edit_metadata(const std::vector<TrackId>& ids, bool album) {
   tags.artists=split(artist->text());
   tags.album=album_name->text().toUtf8().toStdString();
   tags.album_artists=split(album_artist->text()); tags.genres=split(genre->text());
-  if(composer) tags.composers=split(composer->text()); if(comment) tags.comment=comment->text().toUtf8().toStdString();
+  if (composer) tags.composers=split(composer->text());
+  if (comment) tags.comment=comment->text().toUtf8().toStdString();
   number_pair(trackno,tags.track_no,tags.track_total); number_pair(discno,tags.disc_no,tags.disc_total);
   bool ok=false; int y=year->text().toInt(&ok); tags.year=ok?std::optional<int>(y):std::nullopt;
   std::optional<tags::CoverArt> cover;
-  if(!cover_path.isEmpty()) { QFile f(cover_path); if(!f.open(QIODevice::ReadOnly)) { QMessageBox::critical(this,tr("Artwork error"),tr("Could not read the image.")); return; } auto data=f.readAll(); QImage image; if(!image.loadFromData(data)){QMessageBox::critical(this,tr("Artwork error"),tr("The selected file is not a supported image."));return;} tags::CoverArt c; c.data.assign(data.begin(),data.end()); c.mime_type=cover_path.endsWith(".png",Qt::CaseInsensitive)?"image/png":cover_path.endsWith(".webp",Qt::CaseInsensitive)?"image/webp":"image/jpeg"; cover=std::move(c); }
+  if (!cover_path.isEmpty()) {
+    QFile f(cover_path);
+    if (!f.open(QIODevice::ReadOnly)) { QMessageBox::critical(this, tr("Artwork error"), tr("Could not read the image.")); return; }
+    const auto bytes = f.readAll();
+    QImage image;
+    if (!image.loadFromData(bytes)) { QMessageBox::critical(this, tr("Artwork error"), tr("The selected file is not a supported image.")); return; }
+    tags::CoverArt c;
+    c.data.assign(bytes.begin(), bytes.end());
+    c.mime_type = cover_path.endsWith(".png", Qt::CaseInsensitive) ? "image/png"
+                  : cover_path.endsWith(".webp", Qt::CaseInsensitive) ? "image/webp" : "image/jpeg";
+    cover = std::move(c);
+  }
   db::TrackRepo repo(app_.db);
   ArtId cover_id{};
   if (cover) {
@@ -986,12 +1040,27 @@ void MainWindow::sync_playback() {
     transport_->clear_position();
     setWindowTitle("BeatHive");
   }
+#ifdef BH_HAS_MPRIS
+  if (mpris_) {
+    const auto position = app_.engine.position();
+    mpris_->update(t, state, position ? position->position : std::chrono::milliseconds{0},
+                   position ? position->duration : (t ? t->audio.duration : std::chrono::milliseconds{0}),
+                   slider_to_gain(transport_->volume_percent()), snap.shuffle, snap.repeat);
+  }
+#endif
 }
 
 void MainWindow::on_tick() {
   auto pos = app_.engine.position();
   if (!pos) return;
   transport_->set_position(pos->position, pos->duration);
+#ifdef BH_HAS_MPRIS
+  if (mpris_) {
+    const auto snap = app_.controller.snapshot();
+    mpris_->update(cache_.get(pos->item.id), app_.engine.state(), pos->position, pos->duration,
+                   slider_to_gain(transport_->volume_percent()), snap.shuffle, snap.repeat);
+  }
+#endif
 
   // Count a play once half the track (or four minutes) has been heard.
   if (pos->item.tag != counted_tag_ && pos->duration.count() > 0 &&

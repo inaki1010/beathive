@@ -13,7 +13,7 @@ Built for big local collections: scan your folders, browse by genre/artist/album
 
 - **Library**: add folders, fast incremental scanning (multi-threaded), tags read from MP3, FLAC, Ogg Vorbis, Opus, M4A and more
 - **Browse & search**: sortable/reorderable track table, Genre | Artist | Album filter browser, instant full-text search, click the stars in the Rating column to rate a track
-- **Playback**: gapless, FFmpeg decoding, queue with shuffle/repeat, "play next", play counts, optional Last.fm scrobbling
+- **Playback**: gapless, FFmpeg decoding, queue with shuffle/repeat, "play next", play counts, optional Last.fm scrobbling, Linux MPRIS media controls
 - **Cover art**: embedded pictures, or a folder image (`cover.jpg`, `Folder.jpg`, `Front.png`, `Album - Title.jpg`, parent folder for `CD1/CD2` layouts, ...)
 - **Tests**: ~120 unit and UI tests, including audio continuity checks and a threaded-playback stress run
 

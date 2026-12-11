@@ -13,6 +13,7 @@ class CoverCache {
   explicit CoverCache(db::Database& db) : art_(db) {}
   // Null pixmap if there is no art or it can't be read.
   QPixmap get(ArtId id, int size);
+  void clear() { cache_.clear(); }
 
  private:
   db::ArtRepo art_;

@@ -32,7 +32,8 @@ Result<TagFile> read_tags(const std::filesystem::path& file, ReadOptions opt = {
 
 // Writes the editable fields of `tags` into the file, leaving unrelated
 // properties and embedded pictures untouched.
-Result<void> write_tags(const std::filesystem::path& file, const TagData& tags);
+Result<void> write_tags(const std::filesystem::path& file, const TagData& tags,
+                        const std::optional<CoverArt>& cover = std::nullopt);
 
 // Best embedded picture (front cover preferred), if any.
 Result<std::optional<CoverArt>> read_cover(const std::filesystem::path& file);

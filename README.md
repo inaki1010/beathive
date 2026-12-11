@@ -13,7 +13,7 @@ Built for big local collections: scan your folders, browse by genre/artist/album
 
 - **Library**: add folders, fast incremental scanning (multi-threaded), tags read from MP3, FLAC, Ogg Vorbis, Opus, M4A and more
 - **Browse & search**: sortable/reorderable track table, Genre | Artist | Album filter browser, instant full-text search, click the stars in the Rating column to rate a track
-- **Playback**: gapless, FFmpeg decoding, queue with shuffle/repeat, "play next", play counts
+- **Playback**: gapless, FFmpeg decoding, queue with shuffle/repeat, "play next", play counts, optional Last.fm scrobbling
 - **Cover art**: embedded pictures, or a folder image (`cover.jpg`, `Folder.jpg`, `Front.png`, `Album - Title.jpg`, parent folder for `CD1/CD2` layouts, ...)
 - **Tests**: ~120 unit and UI tests, including audio continuity checks and a threaded-playback stress run
 
@@ -38,6 +38,10 @@ cmake --build --preset release
 ```
 
 Then use **File ▸ Library Folders…** to add your music.
+
+### Last.fm scrobbling
+
+Open **Tools ▸ Last.fm Scrobbling…**, create a Last.fm API key and shared secret from the linked page, enter them, and authorize BeatHive in your browser. Enable **Scrobble my playback** to send now-playing updates and scrobbles. Tracks are scrobbled after at least half their duration or four minutes, whichever comes first; tracks under 30 seconds are skipped.
 
 ## Test
 

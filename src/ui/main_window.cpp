@@ -4,12 +4,18 @@
 #include <QApplication>
 #include <QCloseEvent>
 #include <QDesktopServices>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QFileDialog>
+#include <QFileInfo>
+#include <QFormLayout>
 #include <QHeaderView>
 #include <QKeySequence>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QInputDialog>
+#include <QLineEdit>
 #include <QPushButton>
 #include <QShortcut>
 #include <QSplitter>
@@ -20,6 +26,8 @@
 #include <algorithm>
 
 #include "core/db/folder_repo.hpp"
+#include "core/db/track_repo.hpp"
+#include "core/tags/tag_io.hpp"
 #include "core/util/text.hpp"
 #include "ui/glyphs.hpp"
 #include "ui/item_roles.hpp"
@@ -656,10 +664,13 @@ void MainWindow::show_tile_menu(const std::vector<TrackId>& ids, int row, const 
   auto* play = menu.addAction(play_label);
   auto* next = menu.addAction(tr("Play Next"));
   auto* queue = menu.addAction(tr("Add to Queue"));
+  menu.addSeparator();
+  auto* edit = menu.addAction(tr("Edit album metadata…"));
   auto* picked = menu.exec(global);
   if (picked == play) play_ids(ids, one ? row : 0);
   else if (picked == next) app_.controller.play_next(picked_ids);
   else if (picked == queue) app_.controller.enqueue(picked_ids);
+  else if (picked == edit) edit_metadata(ids, true);
 }
 
 void MainWindow::reload_tracks() {
@@ -746,6 +757,8 @@ void MainWindow::show_track_menu(const QPoint& pos) {
   auto* next = menu.addAction(tr("Play Next"));
   auto* queue = menu.addAction(tr("Add to Queue"));
   menu.addSeparator();
+  auto* edit = menu.addAction(tr("Edit song metadata…"));
+  menu.addSeparator();
   auto* show = menu.addAction(tr("Show in File Manager"));
   show->setEnabled(ids.size() == 1);
 
@@ -761,7 +774,64 @@ void MainWindow::show_track_menu(const QPoint& pos) {
   } else if (picked == show) {
     if (const Track* t = cache_.get(ids[0]))
       QDesktopServices::openUrl(QUrl::fromLocalFile(from_path(t->file.path.parent_path())));
+  } else if (picked == edit) edit_metadata(ids, false);
+}
+
+void MainWindow::edit_metadata(const std::vector<TrackId>& ids, bool album) {
+  if (ids.empty()) return;
+  const Track* first = cache_.get(ids.front());
+  if (!first) return;
+  TagData tags = first->tags;
+  QDialog dialog(this);
+  dialog.setWindowTitle(album ? tr("Edit album metadata") : tr("Edit song metadata"));
+  auto* layout = new QFormLayout(&dialog);
+  auto add = [&](const QString& label, const QString& value) {
+    auto* field = new QLineEdit(value, &dialog);
+    layout->addRow(label, field);
+    return field;
+  };
+  auto* title = album ? nullptr : add(tr("Title"), qs(tags.title));
+  auto* artist = add(tr("Artist(s)"), qs(text::join(tags.artists, "; ")));
+  auto* album_name = add(tr("Album"), qs(tags.album));
+  auto* album_artist = add(tr("Album artist(s)"), qs(text::join(tags.album_artists, "; ")));
+  auto* genre = add(tr("Genre(s)"), qs(text::join(tags.genres, "; ")));
+  auto* composer = album ? nullptr : add(tr("Composer(s)"), qs(text::join(tags.composers, "; ")));
+  auto* comment = album ? nullptr : add(tr("Comment"), qs(tags.comment));
+  auto* trackno = album ? nullptr : add(tr("Track number / total"), tags.track_no ? QString::number(*tags.track_no) + (tags.track_total ? "/" + QString::number(*tags.track_total) : "") : "");
+  auto* discno = album ? nullptr : add(tr("Disc number / total"), tags.disc_no ? QString::number(*tags.disc_no) + (tags.disc_total ? "/" + QString::number(*tags.disc_total) : "") : "");
+  auto* year = add(tr("Year"), tags.year ? QString::number(*tags.year) : "");
+  QString cover_path;
+  if (auto* cover_btn = new QPushButton(tr("Choose cover image…"), &dialog)) {
+    layout->addRow(tr("Artwork"), cover_btn);
+    connect(cover_btn, &QPushButton::clicked, &dialog, [&] {
+      const auto path = QFileDialog::getOpenFileName(&dialog, tr("Choose cover image"), {}, tr("Images (*.jpg *.jpeg *.png *.webp)"));
+      if (!path.isEmpty()) { cover_path = path; cover_btn->setText(QFileInfo(path).fileName()); }
+    });
   }
+  auto* buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog);
+  layout->addRow(buttons);
+  connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+  connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+  if (dialog.exec() != QDialog::Accepted) return;
+  auto split = [](const QString& s) { std::vector<std::string> v; for (const auto& p : s.split(';', Qt::SkipEmptyParts)) { auto x=p.trimmed(); if(!x.isEmpty()) v.push_back(x.toUtf8().toStdString()); } return v; };
+  auto number_pair = [](QLineEdit* f, std::optional<int>& n, std::optional<int>& total) { if (!f) return; auto p=f->text().split('/'); bool ok=false; int x=p[0].trimmed().toInt(&ok); n=ok ? std::optional<int>(x) : std::nullopt; total.reset(); if(p.size()>1){x=p[1].trimmed().toInt(&ok);if(ok)total=x;} };
+  if (title) tags.title=title->text().toUtf8().toStdString();
+  tags.artists=split(artist->text()); tags.album=album_name->text().toUtf8().toStdString();
+  tags.album_artists=split(album_artist->text()); tags.genres=split(genre->text());
+  if(composer) tags.composers=split(composer->text()); if(comment) tags.comment=comment->text().toUtf8().toStdString();
+  number_pair(trackno,tags.track_no,tags.track_total); number_pair(discno,tags.disc_no,tags.disc_total);
+  bool ok=false; int y=year->text().toInt(&ok); tags.year=ok?std::optional<int>(y):std::nullopt;
+  std::optional<tags::CoverArt> cover;
+  if(!cover_path.isEmpty()) { QFile f(cover_path); if(!f.open(QIODevice::ReadOnly)) { QMessageBox::critical(this,tr("Artwork error"),tr("Could not read the image.")); return; } auto data=f.readAll(); QImage image; if(!image.loadFromData(data)){QMessageBox::critical(this,tr("Artwork error"),tr("The selected file is not a supported image."));return;} tags::CoverArt c; c.data.assign(data.begin(),data.end()); c.mime_type=cover_path.endsWith(".png",Qt::CaseInsensitive)?"image/png":cover_path.endsWith(".webp",Qt::CaseInsensitive)?"image/webp":"image/jpeg"; cover=std::move(c); }
+  db::TrackRepo repo(app_.db);
+  for (TrackId id : ids) {
+    const Track* trk=cache_.get(id); if(!trk) continue;
+    TagData write = tags;
+    if(album) { write.title=trk->tags.title; write.artists=trk->tags.artists; write.composers=trk->tags.composers; write.comment=trk->tags.comment; write.track_no=trk->tags.track_no; write.track_total=trk->tags.track_total; write.disc_no=trk->tags.disc_no; write.disc_total=trk->tags.disc_total; }
+    auto result=tags::write_tags(trk->file.path,write,cover);
+    if(!result || !repo.update_tags(id,write)){QMessageBox::critical(this,tr("Save failed"),tr("Could not save metadata for %1.").arg(from_path(trk->file.path.filename())));break;}
+  }
+  cache_.invalidate(); covers_.clear(); reload_all();
 }
 
 void MainWindow::show_header_menu(const QPoint& pos) {

@@ -2,6 +2,7 @@
 
 #include <QActionGroup>
 #include <QApplication>
+#include <QCheckBox>
 #include <QCloseEvent>
 #include <QDesktopServices>
 #include <QDialog>
@@ -11,6 +12,7 @@
 #include <QFormLayout>
 #include <QHeaderView>
 #include <QKeySequence>
+#include <QLabel>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
@@ -66,7 +68,8 @@ MainWindow::MainWindow(AppServices& app, QSettings& settings, QWidget* parent)
       model_(cache_),
       queue_model_(cache_),
       bridge_(app.controller),
-      library_(app.db_path) {
+      library_(app.db_path),
+      lastfm_(settings) {
   setWindowTitle("BeatHive");
   resize(1280, 780);
   build_ui();
@@ -84,6 +87,9 @@ MainWindow::MainWindow(AppServices& app, QSettings& settings, QWidget* parent)
   tick_.start();
 
   connect(&bridge_, &PlaybackBridge::changed, this, &MainWindow::sync_playback);
+  connect(&lastfm_, &LastFmScrobbler::request_failed, this, [this](const QString& msg) {
+    statusBar()->showMessage(msg, 8000);
+  });
   connect(&bridge_, &PlaybackBridge::skipped, this, [this](qlonglong, const QString& msg) {
     statusBar()->showMessage(tr("Skipped a track: %1").arg(msg), 6000);
   });
@@ -431,6 +437,9 @@ void MainWindow::build_menus() {
   file->addSeparator();
   file->addAction(tr("&Quit"), QKeySequence::Quit, this, &QWidget::close);
 
+  auto* tools = menuBar()->addMenu(tr("&Tools"));
+  tools->addAction(tr("Last.fm Scrobbling…"), this, &MainWindow::lastfm_settings_dialog);
+
   auto* view = menuBar()->addMenu(tr("&View"));
   filter_action_ = view->addAction(tr("&Filter Browser"));
   filter_action_->setCheckable(true);
@@ -507,6 +516,62 @@ void MainWindow::build_menus() {
                        tr("<b>BeatHive</b> 0.1<br>A music library manager and player.<br><br>"
                           "Development build."));
   });
+}
+
+void MainWindow::lastfm_settings_dialog() {
+  QDialog dialog(this);
+  dialog.setWindowTitle(tr("Last.fm Scrobbling"));
+  auto* layout = new QFormLayout(&dialog);
+  auto* enabled = new QCheckBox(tr("Scrobble my playback"), &dialog);
+  enabled->setChecked(lastfm_.enabled());
+  auto* key = new QLineEdit(lastfm_.api_key(), &dialog);
+  auto* secret = new QLineEdit(lastfm_.api_secret(), &dialog);
+  secret->setEchoMode(QLineEdit::Password);
+  auto* account = new QLabel(lastfm_.connected() ? tr("Connected as %1").arg(lastfm_.username()) : tr("Not connected"), &dialog);
+  auto* status = new QLabel(&dialog);
+  status->setWordWrap(true);
+  auto* api_link = new QPushButton(tr("Get Last.fm API credentials…"), &dialog);
+  auto* authorize = new QPushButton(tr("Authorize in browser…"), &dialog);
+  auto* finish = new QPushButton(tr("Complete authorization"), &dialog);
+  auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+  layout->addRow(enabled);
+  layout->addRow(tr("API key"), key);
+  layout->addRow(tr("Shared secret"), secret);
+  layout->addRow(api_link);
+  layout->addRow(account);
+  layout->addRow(status);
+  layout->addRow(authorize, finish);
+  layout->addRow(buttons);
+  connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+  connect(api_link, &QPushButton::clicked, &dialog, [] {
+    QDesktopServices::openUrl(QUrl("https://www.last.fm/api/account/create"));
+  });
+  connect(&lastfm_, &LastFmScrobbler::authorization_url_ready, &dialog, [&dialog, status](const QUrl& url) {
+    QDesktopServices::openUrl(url);
+    status->setText(QObject::tr("Last.fm opened in your browser. Approve BeatHive, then click Complete authorization."));
+  });
+  connect(&lastfm_, &LastFmScrobbler::authorization_finished, &dialog, [account, status](bool success, const QString& msg) {
+    status->setText(msg);
+    if (success) account->setText(msg);
+  });
+  connect(&lastfm_, &LastFmScrobbler::request_failed, &dialog, [status](const QString& msg) {
+    status->setText(msg);
+  });
+  connect(authorize, &QPushButton::clicked, &dialog, [this, key, secret, status] {
+    lastfm_.set_credentials(key->text(), secret->text());
+    status->setText(tr("Requesting authorization…"));
+    lastfm_.begin_authorization();
+  });
+  connect(finish, &QPushButton::clicked, &dialog, [this, status] {
+    status->setText(tr("Completing authorization…"));
+    lastfm_.finish_authorization();
+  });
+  connect(enabled, &QCheckBox::toggled, this, [this](bool on) {
+    lastfm_.set_enabled(on);
+    if (on && shown_track_)
+      if (const Track* track = cache_.get(shown_track_)) lastfm_.send_now_playing(*track);
+  });
+  dialog.exec();
 }
 
 // ------------------------------------------------------------ settings
@@ -857,6 +922,10 @@ void MainWindow::sync_playback() {
   model_.set_now_playing(shown_track_);
   album_tracks_view_->set_now_playing(shown_track_);
   const Track* t = shown_track_ ? cache_.get(shown_track_) : nullptr;
+  if (t && shown_track_ != lastfm_announced_track_) {
+    lastfm_announced_track_ = shown_track_;
+    lastfm_.send_now_playing(*t);
+  }
   now_playing_->show_track(t);
   transport_->set_cover(t && t->art ? covers_.get(t->art, static_cast<int>(transport_->cover_side() * devicePixelRatioF())) : QPixmap());
   queue_count_->setText(snap.entries.empty() ? QString() : count_text(snap.entries.size()));
@@ -870,6 +939,7 @@ void MainWindow::sync_playback() {
     transport_->set_title(title, qs(t->tags.artist_display()));
     setWindowTitle(QString("%1 – %2 · BeatHive").arg(title, qs(t->tags.artist_display())));
   } else {
+    lastfm_announced_track_ = {};
     transport_->set_title({}, {});
     transport_->clear_position();
     setWindowTitle("BeatHive");
@@ -886,6 +956,12 @@ void MainWindow::on_tick() {
       pos->position >= std::min<std::chrono::milliseconds>(pos->duration / 2, 240s)) {
     counted_tag_ = pos->item.tag;
     (void)db::TrackRepo(app_.db).record_play(pos->item.id, now_ts());  // best effort
+    if (const Track* track = cache_.get(pos->item.id)) {
+      const auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(pos->position).count();
+      const auto timestamp = std::chrono::duration_cast<std::chrono::seconds>(
+          std::chrono::system_clock::now().time_since_epoch()).count() - elapsed;
+      lastfm_.scrobble(*track, timestamp);
+    }
     cache_.invalidate(pos->item.id);
     model_.refresh_track(pos->item.id);
   }

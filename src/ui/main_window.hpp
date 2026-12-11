@@ -17,6 +17,7 @@
 #include "ui/filter_browser.hpp"
 #include "ui/glyphs.hpp"
 #include "ui/library_service.hpp"
+#include "ui/lastfm_scrobbler.hpp"
 #include "ui/nav_tree.hpp"
 #include "ui/now_playing_panel.hpp"
 #include "ui/playback_bridge.hpp"
@@ -68,6 +69,7 @@ class MainWindow : public QMainWindow {
   std::vector<TrackId> selected_ids() const;
   void show_track_menu(const QPoint& pos);
   void edit_metadata(const std::vector<TrackId>& ids, bool album);
+  void lastfm_settings_dialog();
   void show_header_menu(const QPoint& pos);
   void add_folder_dialog();
   void on_scan_finished(int added, int updated, int missing, int errors, bool cancelled);
@@ -80,6 +82,7 @@ class MainWindow : public QMainWindow {
   QueueModel queue_model_;
   PlaybackBridge bridge_;
   LibraryService library_;
+  LastFmScrobbler lastfm_;
 
   NavTree* nav_;
   FilterBrowser* filter_;
@@ -111,6 +114,7 @@ class MainWindow : public QMainWindow {
   bool artists_stale_ = true;  // the sidebar artist list needs rebuilding (search or library changed)
   std::uint64_t counted_tag_ = 0;
   TrackId shown_track_;
+  TrackId lastfm_announced_track_;
 };
 
 }  // namespace bh::ui

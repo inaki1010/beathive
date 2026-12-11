@@ -1,4 +1,4 @@
-find_package(Qt6 REQUIRED COMPONENTS Widgets)
+find_package(Qt6 REQUIRED COMPONENTS Widgets Network)
 
 add_library(bh_ui STATIC
   album_tracks_view.cpp
@@ -9,6 +9,7 @@ add_library(bh_ui STATIC
   glyphs.cpp
   library_dialog.cpp
   library_service.cpp
+  lastfm_scrobbler.cpp
   main_window.cpp
   nav_tree.cpp
   now_playing_panel.cpp
@@ -25,4 +26,4 @@ add_library(bh_ui STATIC
 add_library(bh::ui ALIAS bh_ui)
 set_target_properties(bh_ui PROPERTIES AUTOMOC ON)
 target_include_directories(bh_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
-target_link_libraries(bh_ui PUBLIC bh::playback Qt6::Widgets PRIVATE bh_warnings)
+target_link_libraries(bh_ui PUBLIC bh::playback Qt6::Widgets Qt6::Network PRIVATE bh_warnings)

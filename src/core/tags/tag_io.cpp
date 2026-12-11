@@ -169,7 +169,7 @@ Result<std::optional<CoverArt>> read_cover(const std::filesystem::path& file) {
   return pick_cover(*ref.file());
 }
 
-Result<void> write_tags(const std::filesystem::path& file, const TagData& t) {
+Result<void> write_tags(const std::filesystem::path& file, const TagData& t, const std::optional<CoverArt>& cover) {
   TagLib::FileRef ref(file.c_str());
   if (ref.isNull() || !ref.file()->isValid())
     return std::unexpected(Error{ErrorCode::Unsupported, "unreadable or unsupported audio file"});
@@ -196,6 +196,15 @@ Result<void> write_tags(const std::filesystem::path& file, const TagData& t) {
   set_text(m, "REPLAYGAIN_ALBUM_PEAK", rg.album_peak ? format_double("%.6f", *rg.album_peak) : "");
 
   ref.file()->setProperties(m);
+  if (cover) {
+    TagLib::VariantMap picture;
+    TagLib::ByteVector bytes(reinterpret_cast<const char*>(cover->data.data()), static_cast<unsigned int>(cover->data.size()));
+    picture.insert("data", TagLib::Variant(bytes));
+    picture.insert("mimeType", TagLib::Variant(from_std(cover->mime_type)));
+    picture.insert("pictureType", TagLib::Variant(from_std("Front Cover")));
+    picture.insert("description", TagLib::Variant(from_std("")));
+    ref.file()->setComplexProperties("PICTURE", TagLib::VariantMapList{picture});
+  }
   if (!ref.save()) return std::unexpected(Error{ErrorCode::Io, "could not save tags (read-only file?)"});
   return {};
 }

@@ -67,6 +67,7 @@ class MainWindow : public QMainWindow {
 
   std::vector<TrackId> selected_ids() const;
   void show_track_menu(const QPoint& pos);
+  void edit_metadata(const std::vector<TrackId>& ids, bool album);
   void show_header_menu(const QPoint& pos);
   void add_folder_dialog();
   void on_scan_finished(int added, int updated, int missing, int errors, bool cancelled);

@@ -203,7 +203,7 @@ Result<void> write_tags(const std::filesystem::path& file, const TagData& t, con
     picture.insert("mimeType", TagLib::Variant(from_std(cover->mime_type)));
     picture.insert("pictureType", TagLib::Variant(from_std("Front Cover")));
     picture.insert("description", TagLib::Variant(from_std("")));
-    ref.file()->setComplexProperties("PICTURE", TagLib::VariantMapList{picture});
+    ref.file()->setComplexProperties("PICTURE", TagLib::List<TagLib::VariantMap>{picture});
   }
   if (!ref.save()) return std::unexpected(Error{ErrorCode::Io, "could not save tags (read-only file?)"});
   return {};

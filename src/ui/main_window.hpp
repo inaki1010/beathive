@@ -9,6 +9,7 @@
 #include <QStackedWidget>
 #include <QTableView>
 #include <QTimer>
+#include <memory>
 
 #include "ui/app_services.hpp"
 #include "ui/cover_cache.hpp"
@@ -18,6 +19,9 @@
 #include "ui/glyphs.hpp"
 #include "ui/library_service.hpp"
 #include "ui/lastfm_scrobbler.hpp"
+#ifdef BH_HAS_MPRIS
+#include "ui/mpris_bridge.hpp"
+#endif
 #include "ui/nav_tree.hpp"
 #include "ui/now_playing_panel.hpp"
 #include "ui/playback_bridge.hpp"
@@ -83,6 +87,9 @@ class MainWindow : public QMainWindow {
   PlaybackBridge bridge_;
   LibraryService library_;
   LastFmScrobbler lastfm_;
+#ifdef BH_HAS_MPRIS
+  std::unique_ptr<MprisBridge> mpris_;
+#endif
 
   NavTree* nav_;
   FilterBrowser* filter_;

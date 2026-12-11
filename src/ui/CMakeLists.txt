@@ -1,4 +1,7 @@
 find_package(Qt6 REQUIRED COMPONENTS Widgets Network)
+if(UNIX AND NOT APPLE)
+  find_package(Qt6 REQUIRED COMPONENTS DBus)
+endif()
 
 add_library(bh_ui STATIC
   album_tracks_view.cpp
@@ -23,6 +26,11 @@ add_library(bh_ui STATIC
   transport_bar.cpp
   view_selector.cpp
 )
+if(UNIX AND NOT APPLE)
+  target_sources(bh_ui PRIVATE mpris_bridge.cpp)
+  target_link_libraries(bh_ui PUBLIC Qt6::DBus)
+  target_compile_definitions(bh_ui PUBLIC BH_HAS_MPRIS=1)
+endif()
 add_library(bh::ui ALIAS bh_ui)
 set_target_properties(bh_ui PROPERTIES AUTOMOC ON)
 target_include_directories(bh_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)

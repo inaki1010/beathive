@@ -66,11 +66,16 @@ jobs:
           cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release -DBH_BUILD_TESTS=ON
           cmake --build build/release
       - name: Test
+        id: tests
         run: QT_QPA_PLATFORM=offscreen ctest --test-dir build/release --output-on-failure
       - name: Backtrace of failing tests
-        if: failure()
+        if: failure() && steps.tests.outcome == 'failure'
         run: |
           exe=$(find build/release -name bh_ui_tests.exe | head -1)
+          if [ -z "$exe" ]; then
+            echo "bh_ui_tests.exe was not built; see the build and test logs above."
+            exit 0
+          fi
           QT_QPA_PLATFORM=offscreen gdb -batch -ex run -ex bt -ex "thread apply all bt 8" \
             --args "$exe" "space toggles pause with the table focused" 2>&1 | tail -60
       - name: Package

@@ -9,7 +9,8 @@ namespace bh::ui {
 
 // Checks GitHub for a newer BeatHive release, downloads the package for this platform in the
 // background, and installs it on request:
-//   Arch Linux (/usr/bin/beathive from the pacman package): `pkexec pacman -U` (a password prompt)
+//   Arch Linux (/usr/bin/beathive from the pacman package): `sudo -S pacman -U` with the password the
+//     user types into BeatHive (many desktops, e.g. Hyprland, have no polkit agent to ask for it)
 //   Windows (the zip): a small script replaces the files once BeatHive has exited, then restarts it
 // Development builds (no version compiled in) never update.
 class Updater : public QObject {
@@ -26,8 +27,12 @@ class Updater : public QObject {
   void check(bool user_asked);
   bool ready() const { return !package_.isEmpty(); }
   QString ready_version() const { return ready_version_; }
-  // Installs the downloaded update. On success the app should quit (the new version starts).
-  bool install(QString* error);
+  // Whether install() needs the user's password (Linux: for sudo).
+  bool needs_password() const;
+  // Installs the downloaded update without blocking; installFinished() reports the outcome. On
+  // success the new version is already set to start, so the app should quit.
+  void install(QString password = {});
+  bool installing() const { return installing_; }
 
  signals:
   void checking();
@@ -35,6 +40,7 @@ class Updater : public QObject {
   void downloading(QString version);
   void updateReady(QString version);
   void failed(QString message, bool user_asked);
+  void installFinished(bool ok, QString error, bool wrong_password);
 
  private:
   void download(const QString& version, const QString& url, const QString& name, bool user_asked);
@@ -42,6 +48,7 @@ class Updater : public QObject {
   QNetworkAccessManager network_;
   QTimer timer_;
   bool busy_ = false;
+  bool installing_ = false;
   QString package_, ready_version_;
 };
 

@@ -132,6 +132,10 @@ QPushButton#stage_button:disabled { color: rgba(255, 255, 255, 0.35); background
 QStatusBar { background: @bg@; color: @dim@; border-top: 1px solid @border@; font-size: 12px; }
 QStatusBar::item { border: none; }
 QStatusBar QLabel { color: @dim@; padding: 3px 14px; font-size: 12px; }
+QPushButton#update_button { background: @accent@; color: @accent_text@; border: none; border-radius: 9px;
+  padding: 1px 12px; margin: 3px 2px; font-size: 12px; font-weight: 600; min-height: 18px; }
+QPushButton#update_button:hover { background: @accent@; color: @accent_text@; border: none; }
+QPushButton#update_button:disabled { background: @raised@; color: @dim@; }
 QProgressBar { background: @groove@; border: none; border-radius: 2px; max-height: 4px; }
 QProgressBar::chunk { background: @accent@; border-radius: 2px; }
 )";

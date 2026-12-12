@@ -78,7 +78,7 @@ Prebuilt packages are on the [Releases](../../releases) page:
   Installs dependencies and adds BeatHive to the app menu.
 - **Windows**: `beathive-<version>-windows-x64.zip`. Unzip and run `beathive.exe`.
 
-Installed packages update themselves: BeatHive checks for a new release at startup and every few hours, downloads it in the background, and offers **Restart to update** in the status bar. On Arch Linux installing it asks for your password. Turn it off, or check by hand, under **Help**.
+Installed packages update themselves: BeatHive checks for a new release at startup and every few hours, downloads it in the background, and offers **Restart to update** in the status bar. On Arch Linux BeatHive asks for your password and installs it with sudo. Turn it off, or check by hand, under **Help**.
 
 Pushing a `v*` tag builds and publishes both through GitHub Actions.
 

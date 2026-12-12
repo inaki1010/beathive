@@ -158,24 +158,56 @@ void Updater::download(const QString& version, const QString& url, const QString
   });
 }
 
-bool Updater::install(QString* error) {
-  if (!ready()) return false;
+bool Updater::needs_password() const {
 #if defined(Q_OS_LINUX)
-  // pkexec shows the desktop's password prompt; pacman replaces the files we are running from,
-  // which is fine on Linux. The caller restarts us afterwards.
-  QProcess pacman;
-  pacman.start(QStringLiteral("pkexec"), {QStringLiteral("pacman"), QStringLiteral("-U"), QStringLiteral("--noconfirm"), package_});
-  pacman.waitForFinished(-1);
-  if (pacman.exitStatus() != QProcess::NormalExit || pacman.exitCode() != 0) {
-    if (error)
-      *error = pacman.exitCode() == 126 || pacman.exitCode() == 127
-                   ? tr("The update was cancelled.")
-                   : tr("Installing the update failed:\n%1").arg(QString::fromLocal8Bit(pacman.readAllStandardError()).trimmed());
-    return false;
+  return !QStandardPaths::findExecutable("sudo").isEmpty();
+#else
+  return false;
+#endif
+}
+
+void Updater::install(QString password) {
+  if (!ready() || installing_) return;
+  installing_ = true;
+  auto done = [this](bool ok, const QString& error, bool wrong_password) {
+    installing_ = false;
+    emit installFinished(ok, error, wrong_password);
+  };
+#if defined(Q_OS_LINUX)
+  auto* proc = new QProcess(this);
+  const bool sudo = needs_password();
+  if (sudo) {
+    // -k: never reuse a cached sudo ticket silently; -p '': no prompt text in the output.
+    proc->start(QStringLiteral("sudo"), {"-S", "-k", "-p", "", "pacman", "-U", "--noconfirm", package_});
+    proc->write(password.toUtf8() + '\n');
+    proc->closeWriteChannel();
+  } else {
+    proc->start(QStringLiteral("pkexec"), {"pacman", "-U", "--noconfirm", package_});
   }
-  QFile::remove(package_);
-  return QProcess::startDetached(QStringLiteral("/usr/bin/beathive"), {});
+  password.fill(QChar(0));
+  connect(proc, &QProcess::errorOccurred, this, [proc, done](QProcess::ProcessError e) {
+    if (e != QProcess::FailedToStart) return;
+    proc->deleteLater();
+    done(false, tr("Couldn't start the installer."), false);
+  });
+  connect(proc, &QProcess::finished, this, [this, proc, done, sudo](int code, QProcess::ExitStatus status) {
+    proc->deleteLater();
+    const QString err = QString::fromLocal8Bit(proc->readAllStandardError()).trimmed();
+    if (status == QProcess::NormalExit && code == 0) {
+      QFile::remove(package_);
+      // Start the new version a moment after this one has quit.
+      QProcess::startDetached(QStringLiteral("/bin/sh"), {"-c", "sleep 1; exec /usr/bin/beathive"});
+      return done(true, {}, false);
+    }
+    const bool wrong = sudo && (err.contains("incorrect password", Qt::CaseInsensitive) ||
+                                err.contains("try again", Qt::CaseInsensitive) ||
+                                err.contains("no password was provided", Qt::CaseInsensitive));
+    if (wrong) return done(false, tr("That password wasn't accepted."), true);
+    if (!sudo && (code == 126 || code == 127)) return done(false, tr("The update was cancelled."), false);
+    done(false, tr("Installing the update failed:\n%1").arg(err.isEmpty() ? tr("exit code %1").arg(code) : err), false);
+  });
 #elif defined(Q_OS_WIN)
+  (void)password;
   // Unzip next to the package (tar.exe ships with Windows 10+), then hand over to a script that
   // waits for us to exit, copies the new files over this install and starts it again.
   const QString work = updates_dir() + "/unpacked";
@@ -188,19 +220,15 @@ bool Updater::install(QString* error) {
   for (const auto& entry : QDir(work).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot))
     if (QFileInfo::exists(entry.absoluteFilePath() + "/beathive.exe")) source = entry.absoluteFilePath();
   if (tar.exitCode() != 0 || source.isEmpty()) {
-    if (error) *error = tr("The downloaded update could not be unpacked.");
     QFile::remove(package_);
     package_.clear();
-    return false;
+    return done(false, tr("The downloaded update could not be unpacked."), false);
   }
   const QString app_dir = QCoreApplication::applicationDirPath();
   const QString pid = QString::number(QCoreApplication::applicationPid());
   const QString script = updates_dir() + "/apply-update.cmd";
   QFile f(script);
-  if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
-    if (error) *error = f.errorString();
-    return false;
-  }
+  if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) return done(false, f.errorString(), false);
   QTextStream s(&f);
   s << "@echo off\r\n"
     << ":wait\r\n"
@@ -210,10 +238,11 @@ bool Updater::install(QString* error) {
     << "del \"" << QDir::toNativeSeparators(package_) << "\"\r\n"
     << "start \"\" \"" << QDir::toNativeSeparators(app_dir + "/beathive.exe") << "\"\r\n";
   f.close();
-  return QProcess::startDetached(QStringLiteral("cmd.exe"), {QStringLiteral("/c"), QDir::toNativeSeparators(script)});
+  const bool started = QProcess::startDetached(QStringLiteral("cmd.exe"), {QStringLiteral("/c"), QDir::toNativeSeparators(script)});
+  done(started, started ? QString() : tr("Couldn't start the updater script."), false);
 #else
-  if (error) *error = tr("Updating isn't supported on this system.");
-  return false;
+  (void)password;
+  done(false, tr("Updating isn't supported on this system."), false);
 #endif
 }
 

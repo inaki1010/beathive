@@ -428,17 +428,28 @@ void MainWindow::build_ui() {
   statusBar()->addWidget(status_label_, 1);
   statusBar()->addPermanentWidget(progress_);
   update_button_ = new QPushButton(this);
-  update_button_->setProperty("accent", true);
+  update_button_->setObjectName("update_button");
   update_button_->setCursor(Qt::PointingHandCursor);
   update_button_->hide();
   statusBar()->addPermanentWidget(update_button_);
-  connect(update_button_, &QPushButton::clicked, this, &MainWindow::install_update);
+  connect(update_button_, &QPushButton::clicked, this, [this] { install_update(); });
   connect(&updater_, &Updater::downloading, this, [this](const QString& v) {
     statusBar()->showMessage(tr("Downloading BeatHive %1…").arg(v), 8000);
   });
   connect(&updater_, &Updater::updateReady, this, [this](const QString& v) {
     update_button_->setText(tr("Restart to update to %1").arg(v));
     update_button_->show();
+  });
+  connect(&updater_, &Updater::installFinished, this, [this](bool ok, const QString& error, bool wrong_password) {
+    if (ok) {
+      close();  // saves settings; the new version starts once this one is gone
+      qApp->quit();
+      return;
+    }
+    update_button_->setEnabled(true);
+    update_button_->setText(tr("Restart to update to %1").arg(updater_.ready_version()));
+    if (wrong_password) install_update(error);
+    else if (!error.isEmpty()) QMessageBox::warning(this, tr("Update"), error);
   });
   connect(&updater_, &Updater::upToDate, this, [this] {
     QMessageBox::information(this, tr("Check for Updates"), tr("You have the latest BeatHive (%1).").arg(Updater::current_version()));
@@ -858,19 +869,20 @@ std::unordered_set<std::int64_t> MainWindow::tracks_in_playback() const {
   return busy;
 }
 
-void MainWindow::install_update() {
+void MainWindow::install_update(const QString& retry_note) {
+  if (updater_.installing()) return;
+  QString password;
+  if (updater_.needs_password()) {
+    bool ok = false;
+    const QString prompt = (retry_note.isEmpty() ? QString() : retry_note + "\n\n") +
+                           tr("Installing BeatHive %1 needs your system password (for sudo).").arg(updater_.ready_version());
+    password = QInputDialog::getText(this, tr("Install Update"), prompt, QLineEdit::Password, {}, &ok);
+    if (!ok) return;
+  }
   update_button_->setEnabled(false);
   update_button_->setText(tr("Installing…"));
-  QApplication::processEvents();
-  QString error;
-  if (updater_.install(&error)) {
-    close();  // saves settings; the new version is already starting
-    qApp->quit();
-    return;
-  }
-  update_button_->setEnabled(true);
-  update_button_->setText(tr("Restart to update to %1").arg(updater_.ready_version()));
-  if (!error.isEmpty()) QMessageBox::warning(this, tr("Update"), error);
+  updater_.install(password);
+  password.fill(QChar(0));
 }
 
 void MainWindow::set_rating(TrackId id, int stars) {

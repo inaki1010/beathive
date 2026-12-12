@@ -313,7 +313,7 @@ void AlbumTracksView::keyPressEvent(QKeyEvent* e) {
       break;
     case Qt::Key_Return:
     case Qt::Key_Enter:
-      if (sel_.block >= 0) emit play_requested(sel_.block, std::max(0, sel_.row));
+      if (sel_.block >= 0) emit play_requested(sel_.block, std::max(0, sel_.row), false);
       return;
     default: return QAbstractScrollArea::keyPressEvent(e);
   }

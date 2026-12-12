@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "core/model/ids.hpp"
@@ -105,6 +106,21 @@ struct AlbumKey {
   friend auto operator<=>(const AlbumKey&, const AlbumKey&) = default;
 };
 AlbumKey album_key_of(const Track& t);
+
+// "Lil Ugly Mane ft. Denzel Curry" -> {"Lil Ugly Mane", {"Denzel Curry"}}. Recognises ft / ft. /
+// feat / feat. / featuring (any case), bare or inside (...) / [...]. The featured part is split
+// on ',' and '&'; the main part is left whole ("Tyler, The Creator"). No marker -> {s, {}}.
+struct FeaturedSplit {
+  std::string main;
+  std::vector<std::string> featured;
+};
+FeaturedSplit split_featured_artist(std::string_view s);
+
+// Rewrites "X ft. Y" artist values as separate artists [X, Y] (deduplicated, ignoring case) and
+// strips featured guests from album artists. When the album artist was empty, it is set to the
+// main artists so the track still groups with the rest of its album. Returns whether anything
+// changed.
+bool fix_featured_artists(TagData& t);
 
 // Aggregates produced by the library query layer for browse views.
 struct AlbumSummary {

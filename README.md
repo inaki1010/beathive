@@ -14,6 +14,7 @@ Built for big local collections: scan your folders, browse by genre/artist/album
 - **Library**: add folders, fast incremental scanning (multi-threaded), tags read from MP3, FLAC, Ogg Vorbis, Opus, M4A and more
 - **Browse & search**: sortable/reorderable track table, album and genre views, artist artwork, instant full-text search, click the stars in the Rating column to rate a track
 - **Playback**: gapless, FFmpeg decoding, queue with shuffle/repeat, "play next", play counts, optional Last.fm scrobbling, Linux MPRIS media controls
+- **Fix featured artists**: Tools ▸ Fix Featured Artists… (or right-click tracks/an album) turns "Artist ft. Guest" tags into separate artists, previewing every change before it writes the files, so guests stop showing up as their own artist entries
 - **Cover art**: embedded pictures, or a folder image (`cover.jpg`, `Folder.jpg`, `Front.png`, `Album - Title.jpg`, parent folder for `CD1/CD2` layouts, ...)
 - **Lyrics**: load timed `.lrc` sidecars automatically, or search LRCLIB from the Now Playing view or a track/album right-click menu (in bulk for a whole album or selection); found lyrics are saved as a `.lrc` beside the song (or in the app's cache when that folder is read-only), "Remove Lyric File" moves them to the trash, and clicking a line jumps to it. Online lookup sends the track's title, artist, album and length only when you ask
 - **Tests**: ~120 unit and UI tests, including audio continuity checks and a threaded-playback stress run

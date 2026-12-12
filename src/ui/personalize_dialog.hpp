@@ -11,6 +11,10 @@ class QLabel;
 class QSlider;
 
 namespace bh::ui {
+class Swatch;
+}
+
+namespace bh::ui {
 
 // Everything the Personalize window controls. Saved under view/ in the settings.
 struct Personalization {
@@ -20,7 +24,8 @@ struct Personalization {
   bool compact_covers = false;
   bool cover_titles = true;
   bool library_shortcuts = true;
-  bool stage_album_layout = false;  // Now Playing: cover beside the lyrics instead of lyrics alone
+  enum class StageLayout { Lyrics, CoverAndLyrics, CoverOnly };
+  StageLayout stage_layout = StageLayout::Lyrics;  // Now Playing
   bool stage_controls = true;       // Now Playing: transport controls while fullscreen
   friend bool operator==(const Personalization&, const Personalization&) = default;
 };
@@ -45,13 +50,17 @@ class PersonalizeDialog : public QDialog {
  private:
   void load(const Personalization& p);  // shows `p` in the controls without emitting
   void edited();
+  void pick_custom_accent();
 
   Personalization value_;
   bool loading_ = false;
   QButtonGroup *theme_group_, *accent_group_;
   QSlider* cover_size_;
   QLabel* cover_size_label_;
-  QCheckBox *compact_, *titles_, *shortcuts_, *stage_album_, *stage_controls_;
+  QCheckBox *compact_, *titles_, *shortcuts_, *stage_controls_;
+  QButtonGroup* stage_layout_;
+  Swatch* custom_swatch_;
+  QColor custom_color_;  // the last colour picked with the custom swatch
 };
 
 }  // namespace bh::ui

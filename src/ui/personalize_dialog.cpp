@@ -2,6 +2,7 @@
 
 #include <QAbstractButton>
 #include <QButtonGroup>
+#include <QColorDialog>
 #include <QCoreApplication>
 #include <QCheckBox>
 #include <QDialogButtonBox>
@@ -27,12 +28,12 @@ const std::vector<AccentChoice>& accent_choices() {
   return choices;
 }
 
-namespace {
-
-// A round colour swatch; checked shows a ring around it.
+// A round colour swatch; checked shows a ring around it. The custom swatch is a colour wheel,
+// with the picked colour in its centre once there is one.
 class Swatch : public QAbstractButton {
  public:
-  Swatch(QColor color, const QString& name, QWidget* parent) : QAbstractButton(parent), color_(std::move(color)) {
+  Swatch(QColor color, const QString& name, QWidget* parent, bool custom = false)
+      : QAbstractButton(parent), color_(std::move(color)), custom_(custom) {
     setCheckable(true);
     setToolTip(name);
     setAccessibleName(name);
@@ -40,14 +41,32 @@ class Swatch : public QAbstractButton {
     setFixedSize(30, 30);
   }
 
+  void set_color(const QColor& c) {
+    color_ = c;
+    update();
+  }
+
  protected:
   void paintEvent(QPaintEvent*) override {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
-    const QColor fill = color_.isValid() ? color_ : (theme().kind == ThemeKind::Light ? QColor("#d6850a") : QColor("#f2a93b"));
-    p.setPen(Qt::NoPen);
-    p.setBrush(fill);
-    p.drawEllipse(QRectF(rect()).adjusted(5, 5, -5, -5));
+    if (custom_) {
+      QConicalGradient wheel(QRectF(rect()).center(), 90);
+      for (int i = 0; i <= 6; ++i) wheel.setColorAt(i / 6.0, QColor::fromHsv((i * 60) % 360, 210, 245));
+      p.setPen(Qt::NoPen);
+      p.setBrush(wheel);
+      p.drawEllipse(QRectF(rect()).adjusted(5, 5, -5, -5));
+      if (color_.isValid()) {
+        p.setBrush(color_);
+        p.setPen(QPen(theme().bg, 1.5));
+        p.drawEllipse(QRectF(rect()).adjusted(10, 10, -10, -10));
+      }
+    } else {
+      const QColor fill = color_.isValid() ? color_ : (theme().kind == ThemeKind::Light ? QColor("#d6850a") : QColor("#f2a93b"));
+      p.setPen(Qt::NoPen);
+      p.setBrush(fill);
+      p.drawEllipse(QRectF(rect()).adjusted(5, 5, -5, -5));
+    }
     if (isChecked() || underMouse()) {
       p.setPen(QPen(isChecked() ? theme().text : theme().faint, 2));
       p.setBrush(Qt::NoBrush);
@@ -59,7 +78,10 @@ class Swatch : public QAbstractButton {
 
  private:
   QColor color_;
+  bool custom_;
 };
+
+namespace {
 
 // Row captions share one width so the controls after them line up.
 QLabel* caption(const QString& text, QWidget* parent) {
@@ -107,6 +129,9 @@ PersonalizeDialog::PersonalizeDialog(const Personalization& current, QWidget* pa
     accent_group_->addButton(s, i);
     accent_row->addWidget(s);
   }
+  custom_swatch_ = new Swatch(QColor(), tr("Custom…"), this, /*custom=*/true);
+  accent_group_->addButton(custom_swatch_, static_cast<int>(accents.size()));
+  accent_row->addWidget(custom_swatch_);
   accent_row->addStretch();
   lay->addLayout(accent_row);
 
@@ -140,9 +165,19 @@ PersonalizeDialog::PersonalizeDialog(const Personalization& current, QWidget* pa
   // Now playing
   lay->addSpacing(10);
   lay->addWidget(section(tr("NOW PLAYING"), this));
-  stage_album_ = new QCheckBox(tr("Show the album cover beside the lyrics"), this);
+  auto* stage_row = new QHBoxLayout;
+  stage_row->addWidget(caption(tr("Layout"), this));
+  stage_layout_ = new QButtonGroup(this);
+  for (auto [layout, label] : {std::pair{Personalization::StageLayout::Lyrics, tr("Lyrics")},
+                               std::pair{Personalization::StageLayout::CoverAndLyrics, tr("Cover and lyrics")},
+                               std::pair{Personalization::StageLayout::CoverOnly, tr("Cover only")}}) {
+    auto* b = new QRadioButton(label, this);
+    stage_layout_->addButton(b, static_cast<int>(layout));
+    stage_row->addWidget(b);
+  }
+  stage_row->addStretch();
+  lay->addLayout(stage_row);
   stage_controls_ = new QCheckBox(tr("Show playback controls in fullscreen"), this);
-  lay->addWidget(stage_album_);
   lay->addWidget(stage_controls_);
 
   lay->addSpacing(12);
@@ -158,9 +193,13 @@ PersonalizeDialog::PersonalizeDialog(const Personalization& current, QWidget* pa
     edited();
   });
   connect(theme_group_, &QButtonGroup::idClicked, this, &PersonalizeDialog::edited);
-  connect(accent_group_, &QButtonGroup::idClicked, this, &PersonalizeDialog::edited);
+  connect(accent_group_, &QButtonGroup::idClicked, this, [this](int id) {
+    if (id == static_cast<int>(accent_choices().size())) pick_custom_accent();
+    else edited();
+  });
   connect(cover_size_, &QSlider::valueChanged, this, &PersonalizeDialog::edited);
-  for (auto* box : {compact_, titles_, shortcuts_, stage_album_, stage_controls_})
+  connect(stage_layout_, &QButtonGroup::idClicked, this, &PersonalizeDialog::edited);
+  for (auto* box : {compact_, titles_, shortcuts_, stage_controls_})
     connect(box, &QCheckBox::toggled, this, &PersonalizeDialog::edited);
 }
 
@@ -171,27 +210,59 @@ void PersonalizeDialog::load(const Personalization& p) {
   int accent = 0;
   for (int i = 0; i < static_cast<int>(accents.size()); ++i)
     if (accents[static_cast<std::size_t>(i)].color == p.accent) accent = i;
-  accent_group_->button(accent)->setChecked(true);
+  const bool custom = p.accent.isValid() && accent == 0;  // a colour that is none of the presets
+  if (custom) custom_color_ = p.accent;
+  custom_swatch_->set_color(custom_color_);
+  accent_group_->button(custom ? static_cast<int>(accents.size()) : accent)->setChecked(true);
   cover_size_->setValue(p.cover_size);
   cover_size_label_->setText(tr("%1 px").arg(p.cover_size));
   compact_->setChecked(p.compact_covers);
   titles_->setChecked(p.cover_titles);
   shortcuts_->setChecked(p.library_shortcuts);
-  stage_album_->setChecked(p.stage_album_layout);
+  stage_layout_->button(static_cast<int>(p.stage_layout))->setChecked(true);
   stage_controls_->setChecked(p.stage_controls);
   loading_ = false;
+}
+
+// The whole spectrum, previewed live as the picker moves; Cancel puts the previous accent back.
+void PersonalizeDialog::pick_custom_accent() {
+  const Personalization before = value_;
+  const QColor before_custom = custom_color_;
+  QColorDialog picker(custom_color_.isValid() ? custom_color_ : theme().accent, this);
+  picker.setWindowTitle(tr("Custom Accent Colour"));
+  picker.setOption(QColorDialog::DontUseNativeDialog);  // a native one may not report live changes
+  connect(&picker, &QColorDialog::currentColorChanged, this, [this](const QColor& c) {
+    if (!c.isValid()) return;
+    custom_color_ = c;
+    custom_swatch_->set_color(c);
+    edited();
+  });
+  if (picker.exec() == QDialog::Accepted && picker.selectedColor().isValid()) {
+    custom_color_ = picker.selectedColor();
+    custom_swatch_->set_color(custom_color_);
+    edited();
+    return;
+  }
+  custom_color_ = before_custom;
+  load(before);
+  if (!(value_ == before)) {
+    value_ = before;
+    emit changed(value_);
+  }
 }
 
 void PersonalizeDialog::edited() {
   if (loading_) return;
   Personalization p;
   p.theme = static_cast<ThemeKind>(theme_group_->checkedId());
-  p.accent = accent_choices()[static_cast<std::size_t>(std::max(0, accent_group_->checkedId()))].color;
+  const int accent = accent_group_->checkedId();
+  p.accent = accent == static_cast<int>(accent_choices().size()) ? custom_color_
+                                                                  : accent_choices()[static_cast<std::size_t>(std::max(0, accent))].color;
   p.cover_size = cover_size_->value();
   p.compact_covers = compact_->isChecked();
   p.cover_titles = titles_->isChecked();
   p.library_shortcuts = shortcuts_->isChecked();
-  p.stage_album_layout = stage_album_->isChecked();
+  p.stage_layout = static_cast<Personalization::StageLayout>(stage_layout_->checkedId());
   p.stage_controls = stage_controls_->isChecked();
   cover_size_label_->setText(tr("%1 px").arg(p.cover_size));
   if (p == value_) return;

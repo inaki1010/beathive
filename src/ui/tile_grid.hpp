@@ -21,6 +21,7 @@ struct TileItem {
   QString subtitle;
   QString key;  // identifies the item across reloads, so an open panel stays open
   ArtId art;    // none: a placeholder is drawn
+  std::vector<ArtId> mosaic;  // four or more: drawn as a 2x2 collage instead of `art`
 };
 
 TileItem album_item(const AlbumSummary& a);  // "Title" / "Artist · Year"
@@ -68,10 +69,20 @@ class TileGrid : public QAbstractScrollArea {
   int count() const { return static_cast<int>(items_.size()); }
   int expanded() const { return expanded_; }
   void set_expanded(int index);  // -1 closes
+  // Off: a click emits activated() instead of opening a track panel under the tile.
+  void set_expandable(bool on) { expandable_ = on; }
+  // Compact: covers packed with a hairline gap and stretched to fill the width.
+  void set_compact(bool on);
+  bool compact() const { return compact_; }
+  // Without titles, a cover's title shows over it while hovered.
+  void set_titles_visible(bool on);
+  bool titles_visible() const { return titles_; }
+
 
  signals:
   void play_requested(int index, int start_row, bool album_current);
   void context_requested(int index, const QPoint& global_pos);
+  void activated(int index);  // clicked, when not expandable
 
  protected:
   void paintEvent(QPaintEvent*) override;
@@ -86,6 +97,12 @@ class TileGrid : public QAbstractScrollArea {
 
  private:
   int columns() const;
+  int pad() const;
+  int margin() const;
+  int cell_w() const;
+  int cell_h() const;
+  void update_metrics();
+  void paint_cover_overlay(QPainter& p, const QRect& cover, const TileItem& item, bool open);
   int grid_left() const;
   int row_count() const;
   int row_top(int row) const;   // content coordinates
@@ -107,6 +124,11 @@ class TileGrid : public QAbstractScrollArea {
   int expanded_ = -1;
   int current_ = -1;
   int hover_ = -1;
+  bool expandable_ = true;
+  bool compact_ = false;
+  bool titles_ = true;
+  int cover_px_ = 168;
+  int compact_columns_ = 1;
 };
 
 }  // namespace bh::ui

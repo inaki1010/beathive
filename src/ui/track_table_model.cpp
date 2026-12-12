@@ -49,6 +49,7 @@ std::optional<SortField> TrackTableModel::sort_field(int column) {
     case Rating: return SortField::Rating;
     case PlayCount: return SortField::PlayCount;
     case DateAdded: return SortField::DateAdded;
+    case Duration: return SortField::Duration;
     default: return std::nullopt;
   }
 }

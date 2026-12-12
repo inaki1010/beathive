@@ -17,6 +17,7 @@
 #include "ui/album_tracks_view.hpp"
 #include "ui/controls.hpp"
 #include "ui/filter_browser.hpp"
+#include "ui/genres_view.hpp"
 #include "ui/glyphs.hpp"
 #include "ui/library_service.hpp"
 #include "ui/lastfm_scrobbler.hpp"
@@ -64,6 +65,10 @@ class MainWindow : public QMainWindow {
   db::TrackSort current_sort() const;
   void reload_tracks();
   void reload_albums();
+  void reload_genres();  // the Genres view: its genre tiles, or the open genre's header
+  std::vector<TrackId> genre_track_ids(const std::string& genre);
+  void play_genre(const std::string& genre, bool shuffle);
+  void show_genre_menu(const std::string& genre, const QPoint& global);
   void set_view_mode(ViewMode mode);
   void set_stage_fullscreen(bool fullscreen);
   std::vector<TrackId> album_track_ids(const AlbumSummary& album);
@@ -106,7 +111,8 @@ class MainWindow : public QMainWindow {
 
   NavTree* nav_;
   FilterBrowser* filter_;
-  QListWidget* genres_view_;
+  GenresView* genres_view_;
+  std::vector<db::GenreCount> genres_;  // the tiles in the Genres view
   QLineEdit* search_;
   QTableView* table_;
   TileGrid* albums_grid_;
@@ -122,14 +128,15 @@ class MainWindow : public QMainWindow {
   TransportBar* transport_;
   QWidget* empty_state_;
   QLabel *empty_title_, *empty_hint_, *queue_count_;
-  std::optional<std::string> selected_genre_;
+  std::optional<std::string> selected_genre_;  // the genre open in the Genres view
+  ViewMode last_browse_mode_ = ViewMode::Tracks;  // where the sidebar takes you from Now Playing
   QPushButton* empty_add_;
   IconButton* filter_button_;
   QAction *search_action_, *clear_action_;
   QLabel* status_label_;
   QProgressBar* progress_;
   QSplitter* main_split_;
-  QAction *filter_action_, *side_action_, *shortcuts_action_;
+  QAction *filter_action_, *side_action_, *shortcuts_action_, *compact_covers_action_, *cover_titles_action_;
 
   QTimer reload_timer_, search_timer_, tick_;
   SortField sort_field_ = SortField::Artist;

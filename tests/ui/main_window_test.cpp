@@ -309,6 +309,36 @@ TEST_CASE("ui: the sidebar lists artists and picking one filters the library") {
   CHECK(!nav->current_artist());
 }
 
+TEST_CASE("ui: clicking the selected artist again goes back to all music") {
+  App app;
+  auto* nav = app.window->findChild<NavTree*>("nav");
+  REQUIRE(nav);
+  QTreeWidgetItem* header = nullptr;
+  REQUIRE(wait_until([&] {
+    for (int i = 0; i < nav->topLevelItemCount(); ++i)
+      if (nav->topLevelItem(i)->text(0) == "ARTISTS") header = nav->topLevelItem(i);
+    return header && header->childCount() == 1;
+  }));
+  const QPoint artist = nav->visualItemRect(header->child(0)).center();
+  QTest::mouseClick(nav->viewport(), Qt::LeftButton, {}, artist);
+  REQUIRE(nav->current_artist() == std::optional<std::string>("Artist One"));
+  QTest::mouseClick(nav->viewport(), Qt::LeftButton, {}, artist);
+  CHECK(!nav->current_artist());
+  CHECK(nav->current_source() == NavSource::AllMusic);
+}
+
+TEST_CASE("ui: picking from the sidebar while in now playing returns to the last library view") {
+  App app;
+  auto* nav = app.window->findChild<NavTree*>("nav");
+  auto* selector = app.window->findChild<ViewSelector*>("view_selector");
+  REQUIRE(nav);
+  REQUIRE(selector);
+  selector->set_mode(ViewMode::Covers);
+  selector->set_mode(ViewMode::NowPlaying);
+  nav->select(NavSource::RecentlyAdded);
+  CHECK(selector->mode() == ViewMode::Covers);
+}
+
 TEST_CASE("ui: the album and tracks view shows every track of each album") {
   App app;
   auto* selector = app.window->findChild<ViewSelector*>("view_selector");

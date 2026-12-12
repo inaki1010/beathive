@@ -89,6 +89,20 @@ TEST_CASE("sorting and limits") {
   CHECK(titles(d, *top2) == std::vector<std::string>{"Duet", "One More Time"});  // ties fall back to album/track order
 }
 
+TEST_CASE("sorting by duration orders tracks by length") {
+  auto d = open_db();
+  db::TrackRepo repo(d);
+  int i = 0;
+  for (auto [title, secs] : {std::pair{"Medium", 200}, {"Long", 400}, {"Short", 90}}) {
+    auto t = make_track("/m/len/" + std::to_string(i++) + ".flac", title, {"A"}, "B", {}, 2000);
+    t.audio.duration = std::chrono::seconds{secs};
+    REQUIRE(repo.upsert(t));
+  }
+  db::Query q(d);
+  CHECK(titles(d, *q.tracks({}, {SortField::Duration, false})) == std::vector<std::string>{"Short", "Medium", "Long"});
+  CHECK(titles(d, *q.tracks({}, {SortField::Duration, true})) == std::vector<std::string>{"Long", "Medium", "Short"});
+}
+
 TEST_CASE("full-text search matches prefixes across fields and survives odd input") {
   auto d = open_db();
   seed(d);

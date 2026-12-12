@@ -66,6 +66,8 @@ QListWidget::item:selected:!active { background: @tint@; color: @text@; }
 #np_title { color: @text@; font-size: 18px; font-weight: 700; }
 #np_artist { color: @text@; font-size: 14px; }
 #np_album { color: @dim@; font-size: 13px; }
+#genre_head { background: @base@; border-bottom: 1px solid @border@; }
+#genre_title { color: @text@; font-size: 22px; font-weight: 700; }
 #now_playing, #queue_box { background: @panel@; }
 #stage_title { color: #ffffff; font-size: 24px; font-weight: 700; background: transparent; }
 #stage_artist { color: rgba(255, 255, 255, 0.68); font-size: 15px; background: transparent; }

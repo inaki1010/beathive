@@ -37,7 +37,7 @@ struct RuleGroup {
   std::vector<RuleGroup> children;
 };
 
-enum class SortField { Title, Artist, Album, Year, Rating, PlayCount, DateAdded, LastPlayed, Random };
+enum class SortField { Title, Artist, Album, Year, Rating, PlayCount, DateAdded, LastPlayed, Random, Duration };
 
 struct AutoPlaylistSpec {
   RuleGroup root;

@@ -87,6 +87,10 @@ void paint_glyph(QPainter& p, Glyph g, const QRectF& r, const QColor& c, int lev
       solid();
       p.drawRoundedRect(QRectF(6.2, 6.2, 11.6, 11.6), 2, 2);
       break;
+    case Glyph::Back:
+      stroke();
+      p.drawPolyline(poly({{14.5, 5.5}, {8, 12}, {14.5, 18.5}}));
+      break;
     case Glyph::Prev:
       solid();
       p.drawRoundedRect(QRectF(5.2, 5.6, 2.5, 12.8), 1, 1);
@@ -154,14 +158,24 @@ void paint_glyph(QPainter& p, Glyph g, const QRectF& r, const QColor& c, int lev
       p.drawLine(QPointF(17, 7), QPointF(7, 17));
       break;
     case Glyph::Note: {
-      solid();
-      p.drawEllipse(QPointF(8, 17.6), 3.4, 2.8);
-      stroke();
-      p.drawLine(QPointF(11.2, 17.2), QPointF(11.2, 5.6));
+      // An eighth note: a tilted oval head, a stem rising from its right edge, a filled flag.
+      // One united path, so no antialiased seam can open between the parts at small sizes.
+      QPainterPath head;
+      head.addEllipse(QPointF(0, 0), 3.9, 2.8);
+      QTransform tilt;
+      tilt.translate(9.2, 17.2);
+      tilt.rotate(-22);
+      QPainterPath stem;  // its right edge sits on the head's rightmost point; it runs down into the head
+      stem.addRect(QRectF(11.1, 4.2, 1.85, 13.0));
       QPainterPath flag;
-      flag.moveTo(11.2, 5.6);
-      flag.cubicTo(14.2, 6.4, 17.4, 7.2, 17.2, 10.8);
-      p.drawPath(flag);
+      flag.moveTo(11.1, 4.2);
+      flag.lineTo(12.95, 4.2);
+      flag.cubicTo(13.4, 6.6, 18.1, 7.6, 17.1, 13.2);
+      flag.cubicTo(16.4, 10.4, 14.7, 9.4, 12.95, 9.2);
+      flag.lineTo(11.1, 9.2);
+      flag.closeSubpath();
+      solid();
+      p.drawPath(tilt.map(head).united(stem).united(flag));
       break;
     }
     case Glyph::Clock:

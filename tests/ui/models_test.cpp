@@ -89,7 +89,7 @@ TEST_CASE("sortable columns map to library sort fields") {
   CHECK(TrackTableModel::sort_field(TrackTableModel::Title) == SortField::Title);
   CHECK(TrackTableModel::sort_field(TrackTableModel::Artist) == SortField::Artist);
   CHECK(TrackTableModel::sort_field(TrackTableModel::DateAdded) == SortField::DateAdded);
-  CHECK_FALSE(TrackTableModel::sort_field(TrackTableModel::Duration));
+  CHECK(TrackTableModel::sort_field(TrackTableModel::Duration) == SortField::Duration);
   CHECK_FALSE(TrackTableModel::sort_field(TrackTableModel::Codec));
 }
 

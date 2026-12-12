@@ -34,22 +34,23 @@ NavTree::NavTree(QWidget* parent) : QTreeWidget(parent) {
     it->setFlags(Qt::ItemIsEnabled);
     it->setFont(0, f);
     it->setData(0, Qt::ForegroundRole, QBrush(theme().faint));
-    it->setSizeHint(0, QSize(0, 34));
+    it->setSizeHint(0, QSize(0, 42));
     return it;
   };
+  artists_header_ = section(tr("ARTISTS"));
+  artists_header_->setExpanded(true);
   auto* library = section(tr("LIBRARY"));
 
   auto add = [&](const QString& text, NavSource s, Glyph glyph) {
     auto* it = new QTreeWidgetItem(library, QStringList(text));
     it->setData(0, kSourceRole, static_cast<int>(s));
     it->setData(0, kGlyphRole, static_cast<int>(glyph));
+    it->setSizeHint(0, QSize(0, 42));
   };
   add(tr("All Music"), NavSource::AllMusic, Glyph::Note);
   add(tr("Recently Added"), NavSource::RecentlyAdded, Glyph::PlusCircle);
   add(tr("Recently Played"), NavSource::RecentlyPlayed, Glyph::Clock);
   library->setExpanded(true);
-  artists_header_ = section(tr("ARTISTS"));
-  artists_header_->setExpanded(true);
   refresh_icons();
   connect(&ThemeNotifier::instance(), &ThemeNotifier::changed, this, &NavTree::refresh_icons);
 

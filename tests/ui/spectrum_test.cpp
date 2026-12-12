@@ -1,5 +1,6 @@
 #include <QFontDatabase>
 #include <QImage>
+#include <QPushButton>
 #include <QSignalSpy>
 #include <QtTest/QtTest>
 #include <catch2/catch_test_macros.hpp>
@@ -10,6 +11,8 @@
 
 #include "fs_test_util.hpp"
 #include "ui/app_services.hpp"
+#include "ui/lyrics_service.hpp"
+#include "ui/qt_util.hpp"
 #include "ui/now_playing_stage.hpp"
 #include "ui/spectrum.hpp"
 
@@ -76,7 +79,8 @@ TEST_CASE("now playing: clicking a lyric line asks to seek to it, in the bundled
     lrc << "[00:01.00]First line\n[00:04.50]Second line\n[00:09.25]Third line\n";
   }
   CoverCache covers(services.value()->db);
-  NowPlayingStage stage(covers);
+  LyricsService lyrics(dir.path / "lyrics_cache");
+  NowPlayingStage stage(covers, lyrics);
   stage.resize(900, 600);
   bh::Track t;
   t.id = bh::TrackId{1};
@@ -103,4 +107,66 @@ TEST_CASE("now playing: clicking a lyric line asks to seek to it, in the bundled
 
   QTest::mouseClick(&stage, Qt::LeftButton, {}, QPoint(stage.width() / 2, 40));  // the header: not a lyric
   CHECK(seeks.count() == 1);
+}
+
+TEST_CASE("lyrics: saved next to the song, found again, and removed") {
+  bh::testutil::TempDir dir("lyrics_store");
+  LyricsService lyrics(dir.path / "cache");
+  const auto song = dir.path / "Artist - Song.flac";
+  CHECK_FALSE(lyrics.has_lyrics(song));
+
+  const auto saved = lyrics.save(song, "[00:01.00]Hello\n");
+  REQUIRE(saved);
+  CHECK(*saved == bh::ui::from_path(dir.path / "Artist - Song.lrc"));
+  CHECK(lyrics.find(song) == saved);
+
+  std::ofstream(dir.path / "Artist - Song.flac.lrc") << "[00:02.00]Also\n";
+  CHECK(lyrics.remove(song) == 2);
+  CHECK_FALSE(lyrics.has_lyrics(song));
+  CHECK(lyrics.remove(song) == 0);
+}
+
+TEST_CASE("lyrics: an unwritable song folder falls back to the cache folder") {
+  bh::testutil::TempDir dir("lyrics_cache");
+  LyricsService lyrics(dir.path / "cache");
+  const auto song = dir.path / "no such folder" / "Song.mp3";  // can't write beside it
+  const auto saved = lyrics.save(song, "[00:01.00]Hi\n");
+  REQUIRE(saved);
+  CHECK(saved->startsWith(bh::ui::from_path(dir.path / "cache")));
+  CHECK(lyrics.find(song) == saved);
+  CHECK(lyrics.remove(song) == 1);
+  CHECK_FALSE(lyrics.has_lyrics(song));
+}
+
+TEST_CASE("now playing: the find-online button shows only while the song has no lyrics file") {
+  bh::testutil::TempDir dir("stage_button");
+  auto services = bh::ui::AppServices::create(dir.path / "data", true);
+  REQUIRE(services);
+  CoverCache covers(services.value()->db);
+  LyricsService lyrics(dir.path / "cache");
+  NowPlayingStage stage(covers, lyrics);
+  stage.resize(900, 600);
+  stage.show();
+  REQUIRE(QTest::qWaitForWindowExposed(&stage));
+  QPushButton* online = nullptr;
+  for (auto* b : stage.findChildren<QPushButton*>())
+    if (b->text() == "Find lyrics online") online = b;
+  REQUIRE(online);
+  CHECK_FALSE(online->isVisible());  // nothing playing
+
+  bh::Track t;
+  t.id = bh::TrackId{7};
+  t.file.path = dir.path / "Song.flac";
+  t.tags.title = "Song";
+  t.tags.artists = {"Someone"};
+  stage.set_track(&t);
+  CHECK(online->isVisible());
+
+  REQUIRE(lyrics.save(t.file.path, "[00:01.00]Line\n"));
+  stage.reload_lyrics();
+  CHECK_FALSE(online->isVisible());
+
+  lyrics.remove(t.file.path);
+  stage.reload_lyrics();
+  CHECK(online->isVisible());
 }

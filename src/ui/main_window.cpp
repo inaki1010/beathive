@@ -75,7 +75,8 @@ MainWindow::MainWindow(AppServices& app, QSettings& settings, QWidget* parent)
       queue_model_(cache_),
       bridge_(app.controller),
       library_(app.db_path),
-      lastfm_(settings) {
+      lastfm_(settings),
+      lyrics_(app.data_dir / "lyrics") {
   setWindowTitle("BeatHive");
   resize(1280, 780);
   build_ui();
@@ -245,7 +246,7 @@ void MainWindow::build_ui() {
   views_->addWidget(album_tracks_view_);
   views_->addWidget(albums_grid_);
   views_->addWidget(genres_view_);
-  now_playing_stage_ = new NowPlayingStage(covers_, center);
+  now_playing_stage_ = new NowPlayingStage(covers_, lyrics_, center);
   now_playing_stage_->set_audio_tap([this](std::span<float> out) { return app_.engine.recent_samples(out); });
   views_->addWidget(now_playing_stage_);
   clay->addWidget(views_, 1);
@@ -407,6 +408,15 @@ void MainWindow::build_ui() {
   });
   connect(view_selector_, &ViewSelector::modeChanged, this, &MainWindow::set_view_mode);
   connect(now_playing_stage_, &NowPlayingStage::fullscreenRequested, this, &MainWindow::set_stage_fullscreen);
+  connect(now_playing_stage_, &NowPlayingStage::previousRequested, this, [this] { app_.controller.previous(); });
+  connect(now_playing_stage_, &NowPlayingStage::nextRequested, this, [this] { app_.controller.next(); });
+  connect(now_playing_stage_, &NowPlayingStage::playPauseRequested, this, [this] { app_.controller.toggle_pause(); });
+  connect(&lyrics_, &LyricsService::progress, this, [this](int done, int total, int found) {
+    if (total <= 0) return;
+    if (done < total) statusBar()->showMessage(tr("Finding lyrics… %1 of %2").arg(done + 1).arg(total));
+    else if (total == 1) statusBar()->showMessage(found ? tr("Lyrics saved.") : tr("No timed lyrics found on LRCLIB."), 5000);
+    else statusBar()->showMessage(tr("Lyrics found for %1 of %2 songs.").arg(found).arg(total), 8000);
+  });
   connect(now_playing_stage_, &NowPlayingStage::seekRequested, this, [this](std::chrono::milliseconds at) {
     app_.engine.seek(at);
 #ifdef BH_HAS_MPRIS
@@ -672,6 +682,9 @@ void MainWindow::restore_settings() {
   app_.engine.set_volume(slider_to_gain(vol));
   filter_action_->setChecked(settings_.value("view/filter_browser", true).toBool());
   shortcuts_action_->setChecked(settings_.value("view/library_shortcuts", true).toBool());
+  now_playing_stage_->set_layout(settings_.value("view/stage_layout").toString() == "album" ? NowPlayingStage::Layout::Album
+                                                                                          : NowPlayingStage::Layout::Lyrics);
+  now_playing_stage_->set_controls_enabled(settings_.value("view/stage_controls", true).toBool());
   side_action_->setChecked(settings_.value("view/side_panel", true).toBool());
   filter_->setVisible(filter_action_->isChecked());
   {
@@ -689,6 +702,8 @@ void MainWindow::save_settings() {
   settings_.setValue("playback/volume", transport_->volume_percent());
   settings_.setValue("view/filter_browser", filter_action_->isChecked());
   settings_.setValue("view/library_shortcuts", shortcuts_action_->isChecked());
+  settings_.setValue("view/stage_layout", now_playing_stage_->layout() == NowPlayingStage::Layout::Album ? "album" : "lyrics");
+  settings_.setValue("view/stage_controls", now_playing_stage_->controls_enabled());
   settings_.setValue("view/side_panel", side_action_->isChecked());
   settings_.setValue("view/mode", view_selector_->mode() == ViewMode::AlbumTracks ? "album_tracks"
                                   : view_selector_->mode() == ViewMode::Covers    ? "covers"
@@ -882,7 +897,10 @@ void MainWindow::show_tile_menu(const std::vector<TrackId>& ids, int row, const 
   menu.addSeparator();
   auto* edit_song = one ? menu.addAction(tr("Edit song metadata…")) : nullptr;
   auto* edit_album = menu.addAction(tr("Edit album metadata…"));
+  menu.addSeparator();
+  const auto lyrics = add_lyrics_actions(menu, picked_ids);
   auto* picked = menu.exec(global);
+  handle_lyrics_action(picked, lyrics, picked_ids);
   if (picked == play) play_ids(ids, one ? row : 0);
   else if (picked == next) app_.controller.play_next(picked_ids);
   else if (picked == queue) app_.controller.enqueue(picked_ids);
@@ -978,9 +996,12 @@ void MainWindow::show_track_menu(const QPoint& pos) {
   menu.addSeparator();
   auto* show = menu.addAction(tr("Show in File Manager"));
   show->setEnabled(ids.size() == 1);
+  menu.addSeparator();
+  const auto lyrics = add_lyrics_actions(menu, ids);
 
   auto* picked = menu.exec(table_->viewport()->mapToGlobal(pos));
   if (!picked) return;
+  handle_lyrics_action(picked, lyrics, ids);
   if (picked == play) {
     if (ids.size() == 1) play_row(idx.row());  // single track: play it within the whole list
     else app_.controller.play_tracks(ids);
@@ -992,6 +1013,41 @@ void MainWindow::show_track_menu(const QPoint& pos) {
     if (const Track* t = cache_.get(ids[0]))
       QDesktopServices::openUrl(QUrl::fromLocalFile(from_path(t->file.path.parent_path())));
   } else if (picked == edit) edit_metadata(ids, false);
+}
+
+std::pair<QAction*, QAction*> MainWindow::add_lyrics_actions(QMenu& menu, const std::vector<TrackId>& ids) {
+  int with = 0, without = 0;
+  for (TrackId id : ids)
+    if (const Track* t = cache_.get(id)) (lyrics_.has_lyrics(t->file.path) ? with : without)++;
+  const bool one = ids.size() == 1;
+  auto* find = menu.addAction(one || without == 1 ? tr("Find Lyrics Online") : tr("Find Lyrics Online (%1 songs)").arg(without));
+  find->setEnabled(without > 0);
+  find->setToolTip(tr("Searches lrclib.net and saves the lyrics next to each song"));
+  auto* remove = menu.addAction(one || with == 1 ? tr("Remove Lyric File") : tr("Remove Lyric Files (%1)").arg(with));
+  remove->setEnabled(with > 0);
+  return {find, remove};
+}
+
+void MainWindow::handle_lyrics_action(QAction* picked, const std::pair<QAction*, QAction*>& actions, const std::vector<TrackId>& ids) {
+  if (!picked || (picked != actions.first && picked != actions.second)) return;
+  std::vector<Track> tracks;
+  for (TrackId id : ids)
+    if (const Track* t = cache_.get(id)) tracks.push_back(*t);
+  if (picked == actions.first) {
+    std::vector<const Track*> wanted;
+    for (const Track& t : tracks)
+      if (!lyrics_.has_lyrics(t.file.path)) wanted.push_back(&t);
+    lyrics_.fetch(wanted);
+    return;
+  }
+  int removed = 0;
+  bool current = false;
+  for (const Track& t : tracks) {
+    removed += lyrics_.remove(t.file.path);
+    current = current || t.id == stage_track_;
+  }
+  if (current) now_playing_stage_->reload_lyrics();
+  statusBar()->showMessage(removed == 1 ? tr("Moved 1 lyric file to the trash.") : tr("Moved %1 lyric files to the trash.").arg(removed), 5000);
 }
 
 void MainWindow::edit_metadata(const std::vector<TrackId>& ids, bool album) {

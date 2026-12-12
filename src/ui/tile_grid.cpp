@@ -456,7 +456,11 @@ QPixmap TileGrid::cover_pixmap(ArtId art, int logical_px) {
     bucket = b;
     if (b >= want) break;
   }
-  return covers_.get(art, std::max(bucket, want > 1024 ? want : 0));
+  const int size = std::max(bucket, want > 1024 ? want : 0);
+  // Mid-drag, any size already in memory will do; the right one is loaded once it settles.
+  if (resizing_)
+    if (QPixmap pm = covers_.cached_any(art, size); !pm.isNull()) return pm;
+  return covers_.get(art, size);
 }
 
 void TileGrid::scrollContentsBy(int, int) {

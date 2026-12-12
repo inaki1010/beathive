@@ -5,7 +5,12 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include "core/db/art_repo.hpp"
+#include "db_test_util.hpp"
+#include "fs_test_util.hpp"
 #include "ui/controls.hpp"
+#include "ui/cover_cache.hpp"
+#include "ui/qt_util.hpp"
 #include "ui/glyphs.hpp"
 #include "ui/theme.hpp"
 
@@ -85,4 +90,29 @@ TEST_CASE("the cover view is square and falls back to a placeholder") {
   CHECK_FALSE(c.grab().isNull());
   c.set_pixmap({});
   CHECK_FALSE(c.grab().isNull());
+}
+
+TEST_CASE("the cover cache stays within its memory budget and can hand back any cached size") {
+  bh::testutil::TempDir dir("cover_cache");
+  auto db = bh::testutil::open_db();
+  bh::db::ArtRepo art(db);
+  std::vector<bh::ArtId> ids;
+  for (int i = 0; i < 6; ++i) {
+    const auto path = dir.path / ("c" + std::to_string(i) + ".png");
+    QImage img(1200, 1200, QImage::Format_RGB32);
+    img.fill(QColor::fromHsv(i * 50, 200, 200));
+    REQUIRE(img.save(from_path(path)));
+    ids.push_back(*art.get_or_create("h" + std::to_string(i), "file:" + path.string()));
+  }
+
+  CoverCache covers(db, 3 * 256 * 256 * 4 + 1024);  // room for three 256px covers
+  for (auto id : ids) {
+    const QPixmap pm = covers.get(id, 256);
+    CHECK(pm.width() == 256);  // decoded straight to the asked size
+    CHECK(covers.bytes() <= 3 * 256 * 256 * 4 + 1024);
+  }
+  CHECK(covers.cached_any(ids.front(), 256).isNull());  // the oldest were let go
+  CHECK(covers.cached_any(ids.back(), 384).width() == 256);  // a smaller size stands in
+  CHECK(covers.cached_any(ids.back(), 128).width() == 256);  // a larger size stands in
+  CHECK(covers.get(ids.front(), 256).width() == 256);  // and a dropped cover loads again
 }

@@ -7,12 +7,21 @@
 #include <QStandardPaths>
 #include <QTimer>
 
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
+
 #include "core/db/folder_repo.hpp"
 #include "ui/main_window.hpp"
 #include "ui/qt_util.hpp"
 #include "ui/theme.hpp"
 
 int main(int argc, char** argv) {
+#if defined(__GLIBC__)
+  // Decoded cover images are big, short-lived buffers. glibc otherwise raises its mmap threshold
+  // after the first one is freed and serves the rest from the heap, which then never shrinks.
+  mallopt(M_MMAP_THRESHOLD, 512 * 1024);
+#endif
   QApplication app(argc, argv);
   QApplication::setApplicationName("beathive");
   QApplication::setOrganizationName("beathive");

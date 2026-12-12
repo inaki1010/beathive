@@ -1,34 +1,118 @@
 #include "ui/cover_cache.hpp"
 
+#include <QBuffer>
 #include <QImage>
+#include <QImageReader>
 
 #include "core/tags/tag_io.hpp"
 #include "ui/qt_util.hpp"
 
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
+
 namespace bh::ui {
+namespace {
+
+// Decodes straight to about `size` pixels. JPEG decoders can scale while decoding, so a
+// 3000px embedded cover never has to exist in memory at full size.
+QImage read_scaled(QImageReader& reader, int size) {
+  reader.setAutoTransform(true);
+  const QSize full = reader.size();
+  if (full.isValid() && (full.width() > size || full.height() > size))
+    reader.setScaledSize(full.scaled(size, size, Qt::KeepAspectRatio));
+  QImage img = reader.read();
+  if (img.isNull()) return img;
+  if (img.width() > size || img.height() > size)
+    img = img.scaled(size, size, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+  return img;
+}
+
+qint64 pixmap_bytes(const QPixmap& pm) {
+  return pm.isNull() ? 64 : static_cast<qint64>(pm.width()) * pm.height() * ((pm.depth() + 7) / 8) + 64;
+}
+
+}  // namespace
+
+QImage CoverCache::load(ArtId id, int size) {
+  auto src = art_.source(id);
+  if (!src || !*src) return {};
+  const std::string& s = **src;
+  if (s.starts_with("embedded:")) {
+    auto cover = tags::read_cover(path_from_utf8(s.substr(9)));
+    if (!cover || !*cover) return {};
+    QByteArray data = QByteArray::fromRawData(reinterpret_cast<const char*>((*cover)->data.data()),
+                                              static_cast<qsizetype>((*cover)->data.size()));
+    QBuffer buffer(&data);
+    buffer.open(QIODevice::ReadOnly);
+    QImageReader reader(&buffer);
+    return read_scaled(reader, size);
+  }
+  if (s.starts_with("file:")) {
+    QImageReader reader(qs(s.substr(5)));
+    return read_scaled(reader, size);
+  }
+  return {};
+}
 
 QPixmap CoverCache::get(ArtId id, int size) {
   if (!id) return {};
-  auto key = std::make_pair(id.value, size);
-  if (auto it = cache_.find(key); it != cache_.end()) return it->second;
-
-  QImage img;
-  if (auto src = art_.source(id); src && *src) {
-    const std::string& s = **src;
-    if (s.starts_with("embedded:")) {
-      if (auto cover = tags::read_cover(path_from_utf8(s.substr(9))); cover && *cover)
-        img.loadFromData(QByteArrayView(reinterpret_cast<const char*>((*cover)->data.data()),
-                                        static_cast<qsizetype>((*cover)->data.size())));
-    } else if (s.starts_with("file:")) {
-      img.load(qs(s.substr(5)));
-    }
+  const Key key{id.value, size};
+  if (auto it = cache_.find(key); it != cache_.end()) {
+    lru_.splice(lru_.begin(), lru_, it->second.lru);
+    return it->second.pixmap;
   }
-  QPixmap pm;
-  if (!img.isNull()) pm = QPixmap::fromImage(img.scaled(size, size, Qt::KeepAspectRatio, Qt::SmoothTransformation));
 
-  if (cache_.size() > 600) cache_.clear();
-  cache_[key] = pm;  // negative results are cached too
+  QImage img = load(id, size);
+  if (!img.isNull() && !img.hasAlphaChannel() && img.format() != QImage::Format_RGB32)
+    img = img.convertToFormat(QImage::Format_RGB32);
+  QPixmap pm = img.isNull() ? QPixmap() : QPixmap::fromImage(std::move(img));
+
+  // Negative results are cached too, so missing art isn't looked up on every paint.
+  const qint64 cost = pixmap_bytes(pm);
+  lru_.push_front(key);
+  cache_.emplace(key, Entry{pm, cost, lru_.begin()});
+  bytes_ += cost;
+  bool evicted = false;
+  while (bytes_ > budget_ && lru_.size() > 1) {
+    auto victim = cache_.find(lru_.back());
+    bytes_ -= victim->second.bytes;
+    cache_.erase(victim);
+    lru_.pop_back();
+    evicted = true;
+  }
+#if defined(__GLIBC__)
+  // Decoded covers are large allocations; give freed pages back to the system now and then.
+  static int since_trim = 0;
+  if (evicted && ++since_trim >= 64) {
+    since_trim = 0;
+    malloc_trim(0);
+  }
+#else
+  (void)evicted;
+#endif
   return pm;
+}
+
+QPixmap CoverCache::cached_any(ArtId id, int size) {
+  if (!id) return {};
+  auto it = cache_.lower_bound(Key{id.value, size});
+  if (it == cache_.end() || it->first.first != id.value || it->second.pixmap.isNull()) {
+    if (it == cache_.begin()) return {};
+    --it;
+    if (it->first.first != id.value || it->second.pixmap.isNull()) return {};
+  }
+  lru_.splice(lru_.begin(), lru_, it->second.lru);
+  return it->second.pixmap;
+}
+
+void CoverCache::clear() {
+  cache_.clear();
+  lru_.clear();
+  bytes_ = 0;
+#if defined(__GLIBC__)
+  malloc_trim(0);
+#endif
 }
 
 }  // namespace bh::ui

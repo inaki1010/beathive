@@ -14,13 +14,15 @@
 namespace bh::ui {
 namespace {
 
-// Decodes straight to about `size` pixels. JPEG decoders can scale while decoding, so a
-// 3000px embedded cover never has to exist in memory at full size.
+// Decodes to `size` pixels. JPEG decoders can scale while decoding, so a 4000px embedded cover
+// never has to exist in memory at full size. Their scaling is soft, though, so they only take it
+// down to 4x the target and a smooth scale does the rest, which looks the same as from full size.
 QImage read_scaled(QImageReader& reader, int size) {
   reader.setAutoTransform(true);
   const QSize full = reader.size();
-  if (full.isValid() && (full.width() > size || full.height() > size))
-    reader.setScaledSize(full.scaled(size, size, Qt::KeepAspectRatio));
+  const int coarse = size * 4;
+  if (full.isValid() && (full.width() > coarse || full.height() > coarse))
+    reader.setScaledSize(full.scaled(coarse, coarse, Qt::KeepAspectRatio));
   QImage img = reader.read();
   if (img.isNull()) return img;
   if (img.width() > size || img.height() > size)

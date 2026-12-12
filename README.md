@@ -1,37 +1,81 @@
 # BeatHive
 
-A music library manager and player for **Linux and Windows**, inspired by MusicBee. Written in C++23 with Qt 6.
-Built for big local collections: scan your folders, browse by genre/artist/album, search instantly, and play gaplessly.
+A music library manager and player for Linux and Windows, written in C++23 with Qt 6. Built for large local collections, inspired by MusicBee.
 
-> Early development (v0.1). See [SPEC.md](SPEC.md) for the full MVP plan and roadmap.
+![BeatHive, dark theme, Album Covers view](docs/screenshot-dark.png)
 
-![BeatHive, dark theme](docs/screenshot-dark.png)
+Status: early development (v0.1.x). [SPEC.md](SPEC.md) has the roadmap.
 
-## What works today
+## Features
 
-- **Look & feel**: custom dark and light themes (View ▸ Theme), a honey accent, painted vector icons, a sortable header, and a fullscreen Now Playing stage with timed lyrics, a live spectrum, an album view and optional playback controls
+### Library
+- Add folders under **File ▸ Library Folders…** (Ctrl+O). Scanning is multi-threaded and incremental; F5 rescans.
+- Reads tags from MP3, FLAC, Ogg Vorbis, Opus, M4A and more (TagLib).
+- Play counts, star ratings (click the Rating column), Recently Added and Recently Played.
 
-- **Library**: add folders, fast incremental scanning (multi-threaded), tags read from MP3, FLAC, Ogg Vorbis, Opus, M4A and more
-- **Browse & search**: sortable/reorderable track table, album and genre views, artist artwork, instant full-text search, click the stars in the Rating column to rate a track
-- **Playback**: gapless, FFmpeg decoding, queue with shuffle/repeat, "play next", play counts, optional Last.fm scrobbling, Linux MPRIS media controls
-- **Fix featured artists**: Tools ▸ Fix Featured Artists… (or right-click tracks/an album) turns "Artist ft. Guest" tags into separate artists, previewing every change before it writes the files, so guests stop showing up as their own artist entries
-- **Cover art**: embedded pictures, or a folder image (`cover.jpg`, `Folder.jpg`, `Front.png`, `Album - Title.jpg`, parent folder for `CD1/CD2` layouts, ...)
-- **Lyrics**: load timed `.lrc` sidecars automatically, or search LRCLIB from the Now Playing view or a track/album right-click menu (in bulk for a whole album or selection); found lyrics are saved as a `.lrc` beside the song (or in the app's cache when that folder is read-only), "Remove Lyric File" moves them to the trash, and clicking a line jumps to it. Online lookup sends the track's title, artist, album and length only when you ask
-- **Tests**: ~120 unit and UI tests, including audio continuity checks and a threaded-playback stress run
+### Views
+Switch with Ctrl+1 to Ctrl+5:
 
-Not yet: playlists UI, tag editor, equalizer / ReplayGain, media-key integration, live folder watching.
+1. **Tracks**: sortable, reorderable columns, including Time.
+2. **Album & Tracks**: albums with their track lists.
+3. **Album Covers**: cover grid. Optional compact mode (hairline gaps, covers fill the width) and titles under covers (shown on hover when off).
+4. **Genres**: a tile per genre, made from its biggest albums. Opens a genre page with Play, Shuffle and its albums.
+5. **Now Playing**: see below.
 
-## Download
+An artist sidebar (F8) and filter browser (F7) narrow any view. Ctrl+F searches the whole library.
 
-Prebuilt packages are on the Releases page: `beathive-<version>-x86_64.pkg.tar.zst` (Arch; install with `sudo pacman -U <file>`, which pulls in the dependencies and adds BeatHive to your app menu) and `beathive-<version>-windows-x64.zip` (self-contained; unzip and run `beathive.exe`). Pushing a `v*` tag builds and publishes both via GitHub Actions.
+### Playback
+- Gapless, FFmpeg decoding, miniaudio output.
+- Queue with shuffle, repeat and Play Next.
+- Linux media keys and desktop controls via MPRIS.
+- Optional Last.fm scrobbling.
+
+### Now Playing
+- Blurred cover background, live spectrum, and timed lyrics that scroll with the song. Click a line to seek to it.
+- Layouts: lyrics only, cover and lyrics (large cover, title and artist beside the lyrics), or cover only.
+- Fullscreen with optional seek bar and transport controls; Space plays/pauses.
+
+### Lyrics
+- `.lrc` files next to a song load automatically.
+- **Find Lyrics Online** (Now Playing, or right-click a track/album/selection) searches [LRCLIB](https://lrclib.net) and saves a `.lrc` beside the song, or in the app cache if that folder is read-only. Bulk lookups show progress in the status bar.
+- **Remove Lyric File** moves the `.lrc` to the trash.
+- Only the title, artist, album and duration are sent, and only when you ask.
+
+### Cover art
+- Uses embedded art or an image in the folder (`cover.jpg`, `Folder.jpg`, `Front.png`, `Album - Title.jpg`, and the parent folder for `CD1`/`CD2` layouts).
+- **Choose Album Cover… / Choose Song Cover…** (right-click) shows every candidate: scanned covers, every image in the music's folders, and images you add. Your pick survives rescans, a song's pick overrides its album's, and **Use Original** reverts. Music files are not modified.
+
+### Editing
+- **Edit song/album metadata…** (right-click): title, artists, album artist, composer, genre, year, track and disc numbers, comment, artwork. Writes to the files.
+- **Tools ▸ Fix Featured Artists…** turns `Artist ft. Guest` into separate artist entries and sets the album artist to the main artist, so guests stop appearing as their own artists and albums stay together. Every change is previewed before it is written.
+
+### Personalize
+**View ▸ Personalize…** (Ctrl+,): dark/light theme, accent colour (presets or any custom colour), cover size, compact grid, titles under covers, Library shortcuts in the sidebar, and Now Playing layout and fullscreen controls. Changes apply live.
+
+![BeatHive, light theme, Album & Tracks view](docs/screenshot-light.png)
+
+### Not yet
+Playlists UI, equalizer, ReplayGain, live folder watching.
+
+## Install
+
+Prebuilt packages are on the [Releases](../../releases) page:
+
+- **Arch Linux**: `beathive-<version>-x86_64.pkg.tar.zst`
+  ```sh
+  sudo pacman -U beathive-<version>-x86_64.pkg.tar.zst
+  ```
+  Installs dependencies and adds BeatHive to the app menu.
+- **Windows**: `beathive-<version>-windows-x64.zip`. Unzip and run `beathive.exe`.
+
+Pushing a `v*` tag builds and publishes both through GitHub Actions.
 
 ## Build
 
-Requirements: CMake ≥ 3.25, Ninja, a C++23 compiler (GCC 13+, Clang 17+, MSVC 2022), Qt 6 (Widgets),
-FFmpeg, TagLib 2, SQLite. Catch2, nlohmann-json and miniaudio are downloaded automatically.
+Requires CMake ≥ 3.25, Ninja, a C++23 compiler (GCC 13+, Clang 17+ or MSVC 2022), Qt 6 (Widgets, SVG), FFmpeg, TagLib 2 and SQLite. Catch2, nlohmann-json and miniaudio are fetched automatically.
 
 ```sh
-# Arch Linux example
+# Arch Linux
 sudo pacman -S cmake ninja qt6-base qt6-svg ffmpeg taglib sqlite
 
 cmake --preset release
@@ -39,38 +83,58 @@ cmake --build --preset release
 ./build/release/src/app/beathive
 ```
 
-Then use **File ▸ Library Folders…** to add your music.
+## Last.fm scrobbling
 
-### Last.fm scrobbling
+1. Open **Tools ▸ Last.fm Scrobbling…** and follow the link to create an API key and shared secret.
+2. Enter them and click **Authorize in browser…**, then **Complete authorization**.
+3. Enable **Scrobble my playback**.
 
-Open **Tools ▸ Last.fm Scrobbling…**, create a Last.fm API key and shared secret from the linked page, enter them, and authorize BeatHive in your browser. Enable **Scrobble my playback** to send now-playing updates and scrobbles. Tracks are scrobbled after at least half their duration or four minutes, whichever comes first; tracks under 30 seconds are skipped.
+A track is scrobbled after half its length or four minutes, whichever comes first. Tracks under 30 seconds are skipped.
 
-## Test
+## Keyboard shortcuts
+
+| Key | Action |
+|---|---|
+| Ctrl+Space | Play / pause |
+| Ctrl+. | Stop |
+| Ctrl+→ / Ctrl+← | Next / previous |
+| Ctrl+↑ / Ctrl+↓ | Volume up / down |
+| Ctrl+1 … Ctrl+5 | Tracks, Album & Tracks, Album Covers, Genres, Now Playing |
+| Ctrl+F | Search |
+| Ctrl+O | Library folders |
+| F5 | Rescan |
+| F7 / F8 | Filter browser / sidebar |
+| Ctrl+, | Personalize |
+| Delete | Remove from queue (queue focused) |
+| Backspace | Back from a genre page |
+
+## Tests
 
 ```sh
 cmake --preset dev && cmake --build --preset dev && ctest --preset dev
 ```
 
-UI tests run headless (`QT_QPA_PLATFORM=offscreen`).
+About 150 unit and UI tests, including audio continuity checks and a threaded playback stress run. UI tests run headless (`QT_QPA_PLATFORM=offscreen`).
 
-## Layout
+## Project layout
 
-| Path | What |
+| Path | Contents |
 |---|---|
-| `src/core` | UI-independent library: data model, SQLite layer, tag I/O, scanner, playback engine |
+| `src/core` | UI-independent code: data model, SQLite, tag I/O, scanner, playback engine |
 | `src/ui` | Qt widgets and models |
 | `src/app` | The `beathive` executable |
-| `tools/` | `bh_scan` (index a folder from the terminal) and `bh_play` (gapless CLI player) |
-| `tests/` | Unit and UI tests, with tiny audio fixtures in `tests/data` |
+| `tools/` | `bh_scan` (index a folder from the terminal), `bh_play` (gapless CLI player) |
+| `tests/` | Unit and UI tests; small audio fixtures in `tests/data` |
+| `packaging/` | Arch PKGBUILD, desktop entry, icon |
 
 ## Developer options
 
 ```sh
-beathive --data-dir DIR --add-folder MUSIC --null-audio       # scratch library, silent output
-beathive ... --screenshot out.png [--autoplay-row N]           # render the window to a PNG and exit
+beathive --data-dir DIR --add-folder MUSIC --null-audio   # throwaway library, no audio output
+beathive ... --screenshot out.png [--autoplay-row N]       # render the window to a PNG and exit
 ```
 
-Your library database and settings live in `~/.local/share/beathive/` (Linux), never in the repo.
+The library database and settings live in `~/.local/share/beathive/` on Linux, outside the repo.
 
 ## Credits
 

@@ -246,6 +246,11 @@ void IconButton::set_look(Look l) {
   update();
 }
 
+void IconButton::set_on_dark(bool on) {
+  on_dark_ = on;
+  update();
+}
+
 void IconButton::paintEvent(QPaintEvent*) {
   const Theme& t = theme();
   QPainter p(this);
@@ -254,7 +259,20 @@ void IconButton::paintEvent(QPaintEvent*) {
   const QRectF box(rect());
 
   QColor ink;
-  if (look_ == Look::Round) {
+  if (on_dark_) {
+    p.setPen(Qt::NoPen);
+    if (look_ == Look::Round) {
+      p.setBrush(QColor(255, 255, 255, isDown() ? 200 : hot ? 255 : 235));
+      p.drawEllipse(box.adjusted(1, 1, -1, -1));
+      ink = QColor(12, 14, 20);
+    } else {
+      if (hot || isDown()) {
+        p.setBrush(QColor(255, 255, 255, isDown() ? 48 : 30));
+        p.drawEllipse(box.adjusted(1, 1, -1, -1));
+      }
+      ink = !isEnabled() ? QColor(255, 255, 255, 80) : QColor(255, 255, 255, hot || isChecked() ? 255 : 200);
+    }
+  } else if (look_ == Look::Round) {
     QColor bg = t.accent;
     if (!isEnabled()) bg = t.hover;
     else if (isDown()) bg = bg.darker(115);

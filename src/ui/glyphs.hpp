@@ -29,6 +29,9 @@ class IconButton : public QAbstractButton {
   explicit IconButton(Glyph g, int box = 30, int glyph_px = 18, QWidget* parent = nullptr);
   void set_glyph(Glyph g, int level = 0);
   void set_look(Look l);
+  // For buttons drawn over dark imagery (the now playing stage) whatever the theme:
+  // white glyphs, and a white disc with a dark glyph for the Round look.
+  void set_on_dark(bool on);
   QSize sizeHint() const override { return {box_, box_}; }
 
  protected:
@@ -39,6 +42,7 @@ class IconButton : public QAbstractButton {
   int level_ = 0;
   int box_, glyph_px_;
   Look look_ = Look::Plain;
+  bool on_dark_ = false;
 };
 
 }  // namespace bh::ui

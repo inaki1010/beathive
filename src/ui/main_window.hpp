@@ -23,6 +23,7 @@
 #ifdef BH_HAS_MPRIS
 #include "ui/mpris_bridge.hpp"
 #endif
+#include "ui/lyrics_service.hpp"
 #include "ui/nav_tree.hpp"
 #include "ui/now_playing_panel.hpp"
 #include "ui/now_playing_stage.hpp"
@@ -34,6 +35,7 @@
 #include "ui/view_selector.hpp"
 
 class QDialog;
+class QMenu;
 
 namespace bh::ui {
 
@@ -77,6 +79,9 @@ class MainWindow : public QMainWindow {
 
   std::vector<TrackId> selected_ids() const;
   void show_track_menu(const QPoint& pos);
+  // Adds "Find Lyrics Online" and "Remove Lyric File" for `ids`; returns those two actions.
+  std::pair<QAction*, QAction*> add_lyrics_actions(QMenu& menu, const std::vector<TrackId>& ids);
+  void handle_lyrics_action(QAction* picked, const std::pair<QAction*, QAction*>& actions, const std::vector<TrackId>& ids);
   void edit_metadata(const std::vector<TrackId>& ids, bool album);
   void lastfm_settings_dialog();
   void show_header_menu(const QPoint& pos);
@@ -92,6 +97,7 @@ class MainWindow : public QMainWindow {
   PlaybackBridge bridge_;
   LibraryService library_;
   LastFmScrobbler lastfm_;
+  LyricsService lyrics_;
 #ifdef BH_HAS_MPRIS
   std::unique_ptr<MprisBridge> mpris_;
 #endif

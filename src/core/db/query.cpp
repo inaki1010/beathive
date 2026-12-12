@@ -276,7 +276,7 @@ Result<std::vector<AlbumSummary>> Query::albums(const TrackFilter& flt) {
       "SELECT t.album_artist_key, t.album, COUNT(*), MIN(t.year), SUM(t.duration_ms), MIN(t.art_id) "
       "FROM track t WHERE " + w.sql +
           " GROUP BY t.album_artist_key COLLATE NOCASE, t.album COLLATE NOCASE "
-          "ORDER BY t.album_artist_key COLLATE NOCASE, MIN(t.year), t.album COLLATE NOCASE",
+          "ORDER BY t.album_artist_key COLLATE NOCASE, t.album COLLATE NOCASE",
       w.params, [&](Statement& s) {
         AlbumSummary a;
         a.key = {s.text(0), s.text(1)};

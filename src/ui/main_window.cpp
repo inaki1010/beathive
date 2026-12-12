@@ -400,7 +400,7 @@ void MainWindow::build_ui() {
   connect(filter_, &FilterBrowser::filterChanged, this, &MainWindow::reload_tracks);
   connect(genres_view_, &QListWidget::currentItemChanged, this, [this](QListWidgetItem* item) {
     selected_genre_ = item && item->data(Qt::UserRole).isValid() ? std::optional<std::string>(stdstr(item->data(Qt::UserRole).toString())) : std::nullopt;
-    reload_tracks();
+    view_selector_->set_mode(ViewMode::Covers);
   });
   connect(view_selector_, &ViewSelector::modeChanged, this, &MainWindow::set_view_mode);
   connect(albums_grid_, &TileGrid::play_requested, this, [this](int i, int row, bool album_current) {
@@ -410,8 +410,9 @@ void MainWindow::build_ui() {
   connect(albums_grid_, &TileGrid::context_requested, this, [this](int i, const QPoint& global) {
     show_tile_menu(album_track_ids(albums_[static_cast<std::size_t>(i)]), -1, global, tr("Play Album"));
   });
-  connect(album_tracks_view_, &AlbumTracksView::play_requested, this, [this](int i, int row) {
-    play_ids(album_track_ids(albums_[static_cast<std::size_t>(i)]), row);
+  connect(album_tracks_view_, &AlbumTracksView::play_requested, this, [this](int i, int row, bool album_current) {
+    if (album_current) app_.controller.toggle_pause();
+    else play_ids(album_track_ids(albums_[static_cast<std::size_t>(i)]), row);
   });
   connect(album_tracks_view_, &AlbumTracksView::context_requested, this, [this](int i, int row, const QPoint& global) {
     show_tile_menu(album_track_ids(albums_[static_cast<std::size_t>(i)]), row, global, row < 0 ? tr("Play Album") : tr("Play"));
@@ -751,7 +752,7 @@ void MainWindow::reload_all() {
 }
 
 db::TrackFilter MainWindow::current_filter() const {
-  return filter_->isVisible() || filter_action_->isChecked() ? filter_->filter() : base_filter();
+  return base_filter();
 }
 
 void MainWindow::set_view_mode(ViewMode mode) {
@@ -790,7 +791,7 @@ void MainWindow::reload_albums() {
       blocks.push_back({item.title, item.subtitle, a.art, a.track_count});
     }
     album_tracks_view_->set_albums(std::move(blocks));
-    album_tracks_view_->set_now_playing(shown_track_);
+    album_tracks_view_->set_playback(shown_track_, app_.engine.state());
   }
 }
 
@@ -1065,7 +1066,6 @@ void MainWindow::sync_playback() {
   auto now = app_.controller.now_playing();
   shown_track_ = now ? now->track : TrackId{};
   model_.set_now_playing(shown_track_);
-  album_tracks_view_->set_now_playing(shown_track_);
   const Track* t = shown_track_ ? cache_.get(shown_track_) : nullptr;
   if (t && shown_track_ != lastfm_announced_track_) {
     lastfm_announced_track_ = shown_track_;
@@ -1076,6 +1076,7 @@ void MainWindow::sync_playback() {
   queue_count_->setText(snap.entries.empty() ? QString() : count_text(snap.entries.size()));
 
   const auto state = app_.engine.state();
+  album_tracks_view_->set_playback(shown_track_, state);
   albums_grid_->set_playback(shown_track_, state);
   transport_->set_state(state);
   transport_->set_shuffle(snap.shuffle);

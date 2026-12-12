@@ -6,7 +6,6 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QPainter>
-#include <QPainterPath>
 #include <QPushButton>
 #include <QScrollBar>
 #include <QTableWidget>
@@ -169,6 +168,7 @@ void TileGrid::set_playback(TrackId id, playback::PlayState state) {
 }
 
 int TileGrid::columns() const { return std::max(1, (viewport()->width() - 2 * kMargin) / kCellW); }
+int TileGrid::grid_left() const { return std::max(kMargin, (viewport()->width() - columns() * kCellW) / 2); }
 int TileGrid::row_count() const { return (count() + columns() - 1) / columns(); }
 int TileGrid::panel_height() const { return expanded_ >= 0 ? detail_->height() + 2 * kPanelGap : 0; }
 
@@ -183,7 +183,7 @@ int TileGrid::content_height() const { return 2 * kMargin + row_count() * kCellH
 
 QRect TileGrid::tile_rect(int index) const {
   const int cols = columns();
-  return {kMargin + (index % cols) * kCellW, row_top(index / cols), kCellW, kCellH};
+  return {grid_left() + (index % cols) * kCellW, row_top(index / cols), kCellW, kCellH};
 }
 
 int TileGrid::index_at(const QPoint& pos) const {
@@ -191,9 +191,9 @@ int TileGrid::index_at(const QPoint& pos) const {
   for (int row = 0, rows = row_count(); row < rows; ++row) {
     const int top = row_top(row);
     if (y < top || y >= top + kCellH) continue;
-    const int col = (pos.x() - kMargin) / kCellW;
+    const int col = (pos.x() - grid_left()) / kCellW;
     const int i = row * columns() + col;
-    return pos.x() >= kMargin && col < columns() && i < count() ? i : -1;
+    return pos.x() >= grid_left() && col < columns() && i < count() ? i : -1;
   }
   return -1;
 }
@@ -276,10 +276,6 @@ void TileGrid::paint_tile(QPainter& p, int index) {
   }
 
   const QRect cover(cell.left() + kPad, cell.top() + kPad, kCover, kCover);
-  p.save();
-  QPainterPath clip;
-  clip.addRoundedRect(cover, 6, 6);
-  p.setClipPath(clip);
   p.fillRect(cover, t.raised);
   const QPixmap pm = covers_.get(item.art, static_cast<int>(kCover * devicePixelRatioF()));
   if (pm.isNull()) {
@@ -291,8 +287,6 @@ void TileGrid::paint_tile(QPainter& p, int index) {
                         logical.width(), logical.height()),
                  pm, QRectF(pm.rect()));
   }
-  p.restore();
-
   QFont title = font();
   title.setWeight(QFont::DemiBold);
   const QRect title_rect(cover.left(), cover.bottom() + 8, kCover, 17);

@@ -46,7 +46,7 @@ QLineEdit#search_box { background: @raised@; color: @text@; border: 1px solid @b
 QLineEdit#search_box:focus { border-color: @accent@; }
 
 #sidebar, QTreeWidget#nav { background: @panel@; border: none; outline: 0; }
-QTreeWidget#nav::item { height: 58px; margin: 2px 8px; padding: 4px; border-radius: 7px; color: @dim@; }
+QTreeWidget#nav::item { margin: 2px 8px; padding: 4px; border-radius: 7px; color: @dim@; }
 QTreeWidget#nav::item:hover { background: @hover@; color: @text@; }
 QTreeWidget#nav::item:selected { background: @tint@; color: @text@; }
 

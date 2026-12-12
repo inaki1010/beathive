@@ -3,7 +3,6 @@
 #include <QContextMenuEvent>
 #include <QKeyEvent>
 #include <QPainter>
-#include <QPainterPath>
 #include <QScrollBar>
 #include <algorithm>
 
@@ -22,7 +21,7 @@ constexpr int kHeader = 70;   // title, subtitle and totals above the track rows
 constexpr int kRow = 28;
 constexpr int kTextGap = 22;  // between the cover and the text
 constexpr int kNumberW = 40;
-constexpr int kPlayW = 74, kPlayH = 28;
+constexpr int kPlayW = 36, kPlayH = 36;
 
 int block_height(int tracks) {
   return std::max(2 * kPad + kCover, 2 * kPad + kHeader + std::max(1, tracks) * kRow);
@@ -51,8 +50,9 @@ void AlbumTracksView::set_albums(std::vector<AlbumBlock> albums) {
   relayout();
 }
 
-void AlbumTracksView::set_now_playing(TrackId id) {
+void AlbumTracksView::set_playback(TrackId id, playback::PlayState state) {
   playing_ = id;
+  playback_state_ = state;
   viewport()->update();
 }
 
@@ -117,10 +117,6 @@ void AlbumTracksView::paint_block(QPainter& p, int index) {
 
   // Cover.
   const QRect cover = cover_rect(b);
-  p.save();
-  QPainterPath clip;
-  clip.addRoundedRect(cover, 6, 6);
-  p.setClipPath(clip);
   p.fillRect(cover, t.raised);
   const QPixmap pm = covers_.get(b.info.art, static_cast<int>(kCover * devicePixelRatioF()));
   if (pm.isNull()) {
@@ -132,11 +128,10 @@ void AlbumTracksView::paint_block(QPainter& p, int index) {
                         logical.width(), logical.height()),
                  pm, QRectF(pm.rect()));
   }
-  p.restore();
   if (sel_ == Pos{index, -1}) {
     p.setPen(QPen(t.accent, 2));
     p.setBrush(Qt::NoBrush);
-    p.drawRoundedRect(QRectF(cover).adjusted(-1, -1, 1, 1), 7, 7);
+    p.drawRect(QRectF(cover).adjusted(-1, -1, 1, 1));
   }
 
   // Heading.
@@ -173,19 +168,17 @@ void AlbumTracksView::paint_block(QPainter& p, int index) {
              QString("%1 · %2").arg(b.ids.size() == 1 ? tr("1 track") : tr("%1 tracks").arg(b.ids.size()),
                                     minutes >= 60 ? tr("%1 h %2 min").arg(minutes / 60).arg(minutes % 60) : tr("%1 min").arg(minutes)));
 
-  // Play button.
+  // Play/pause button.
+  const bool album_current = std::find(b.ids.begin(), b.ids.end(), playing_) != b.ids.end();
+  const bool album_playing = album_current && playback_state_ == playback::PlayState::Playing;
   p.setPen(Qt::NoPen);
   p.setBrush(t.accent);
-  p.drawRoundedRect(play, kPlayH / 2.0, kPlayH / 2.0);
-  QFont bold = font();
-  bold.setWeight(QFont::DemiBold);
-  p.setFont(bold);
-  p.setPen(t.accent_text);
-  p.drawText(play, Qt::AlignCenter, tr("Play"));
+  p.drawEllipse(play);
+  paint_glyph(p, album_playing ? Glyph::Pause : Glyph::Play, QRectF(play).adjusted(9, 9, -9, -9), t.accent_text);
   if (hover_play_ && hover_.block == index) {
     p.setPen(QPen(t.text, 1));
     p.setBrush(Qt::NoBrush);
-    p.drawRoundedRect(QRectF(play).adjusted(0.5, 0.5, -0.5, -0.5), kPlayH / 2.0, kPlayH / 2.0);
+    p.drawEllipse(QRectF(play).adjusted(0.5, 0.5, -0.5, -0.5));
   }
 
   // Track rows.
@@ -259,7 +252,10 @@ void AlbumTracksView::mousePressEvent(QMouseEvent* e) {
   setFocus();
   if (e->button() != Qt::LeftButton && e->button() != Qt::RightButton) return;
   const HitResult h = hit_test(e->position().toPoint());
-  if (h.kind == Hit::Play && e->button() == Qt::LeftButton) return emit play_requested(h.block, 0);
+  if (h.kind == Hit::Play && e->button() == Qt::LeftButton) {
+    Block& b = load(h.block);
+    return emit play_requested(h.block, 0, std::find(b.ids.begin(), b.ids.end(), playing_) != b.ids.end());
+  }
   if (h.kind == Hit::Cover) select({h.block, -1});
   else if (h.kind == Hit::Track) select({h.block, h.row});
 }
@@ -267,8 +263,8 @@ void AlbumTracksView::mousePressEvent(QMouseEvent* e) {
 void AlbumTracksView::mouseDoubleClickEvent(QMouseEvent* e) {
   if (e->button() != Qt::LeftButton) return;
   const HitResult h = hit_test(e->position().toPoint());
-  if (h.kind == Hit::Track) emit play_requested(h.block, h.row);
-  else if (h.kind == Hit::Cover) emit play_requested(h.block, 0);
+  if (h.kind == Hit::Track) emit play_requested(h.block, h.row, false);
+  else if (h.kind == Hit::Cover) emit play_requested(h.block, 0, false);
 }
 
 void AlbumTracksView::mouseMoveEvent(QMouseEvent* e) {

@@ -86,6 +86,7 @@ class TileGrid : public QAbstractScrollArea {
 
  private:
   int columns() const;
+  int grid_left() const;
   int row_count() const;
   int row_top(int row) const;   // content coordinates
   int panel_top() const;        // top of the open panel (just under its row of covers)

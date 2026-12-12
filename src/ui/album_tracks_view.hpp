@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "core/model/ids.hpp"
+#include "core/playback/engine.hpp"
 #include "ui/cover_cache.hpp"
 #include "ui/track_cache.hpp"
 
@@ -26,7 +27,7 @@ class AlbumTracksView : public QAbstractScrollArea {
 
   void set_albums(std::vector<AlbumBlock> albums);
   int count() const { return static_cast<int>(blocks_.size()); }
-  void set_now_playing(TrackId id);
+  void set_playback(TrackId id, playback::PlayState state);
 
   // The selected position: `row` is -1 when the whole album (its cover) is selected.
   struct Pos {
@@ -37,7 +38,7 @@ class AlbumTracksView : public QAbstractScrollArea {
   Pos selection() const { return sel_; }
 
  signals:
-  void play_requested(int block, int row);  // row = the track to start from
+  void play_requested(int block, int row, bool album_current);  // row = the track to start from
   void context_requested(int block, int row, const QPoint& global_pos);
 
  protected:
@@ -84,6 +85,7 @@ class AlbumTracksView : public QAbstractScrollArea {
   Pos sel_, hover_;
   bool hover_play_ = false;
   TrackId playing_;
+  playback::PlayState playback_state_ = playback::PlayState::Stopped;
 };
 
 }  // namespace bh::ui

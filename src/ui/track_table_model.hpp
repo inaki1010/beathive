@@ -1,5 +1,6 @@
 #pragma once
 #include <QAbstractTableModel>
+#include <QMimeData>
 #include <optional>
 #include <vector>
 
@@ -36,12 +37,36 @@ class TrackTableModel : public QAbstractTableModel {
   QVariant data(const QModelIndex& index, int role) const override;
   QVariant headerData(int section, Qt::Orientation orientation, int role) const override;
 
+  // Dragging rows out (onto a playlist), and, when reorderable, moving them within the list.
+  static constexpr const char* kMimeType = "application/x-beathive-tracks";
+  struct DragData {
+    std::vector<int> rows;
+    std::vector<TrackId> ids;
+  };
+  static DragData decode_drag(const QMimeData* data);
+  void set_reorderable(bool on) { reorderable_ = on; }
+  bool reorderable() const { return reorderable_; }
+  Qt::ItemFlags flags(const QModelIndex& index) const override;
+  QStringList mimeTypes() const override;
+  QMimeData* mimeData(const QModelIndexList& indexes) const override;
+  Qt::DropActions supportedDragActions() const override { return Qt::CopyAction | Qt::MoveAction; }
+  Qt::DropActions supportedDropActions() const override { return Qt::MoveAction; }
+  bool canDropMimeData(const QMimeData* data, Qt::DropAction action, int row, int column,
+                       const QModelIndex& parent) const override;
+  bool dropMimeData(const QMimeData* data, Qt::DropAction action, int row, int column,
+                    const QModelIndex& parent) override;
+
+ signals:
+  // Rows dragged within a reorderable list: move `rows` (ascending) to just before `before`.
+  void move_requested(std::vector<int> rows, int before);
+
  private:
   const Track* loaded(int row, TrackId id) const;
   static constexpr int kPage = 200;
   TrackCache& cache_;
   std::vector<TrackId> ids_;
   TrackId now_playing_;
+  bool reorderable_ = false;
 };
 
 }  // namespace bh::ui

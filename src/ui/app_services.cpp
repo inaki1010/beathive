@@ -1,6 +1,7 @@
 #include "ui/app_services.hpp"
 
 #include "core/db/track_repo.hpp"
+#include "core/playback/dsp.hpp"
 
 namespace bh::ui {
 
@@ -15,7 +16,17 @@ AppServices::AppServices(std::filesystem::path dir, db::Database ui_db, db::Data
         auto t = db::TrackRepo(playback_db).get(id);
         if (!t || !*t || (*t)->file.missing) return std::nullopt;
         return (*t)->file.path;
-      }) {}
+      }) {
+  // Runs under the controller's lock, which is what guards playback_db.
+  controller.set_gain_resolver([this](TrackId id) {
+    const auto mode = replay_gain.load();
+    if (mode == ReplayGainMode::Off) return 1.0f;
+    auto t = db::TrackRepo(playback_db).get(id);
+    if (!t || !*t) return 1.0f;
+    return playback::replay_gain_factor((*t)->tags.replay_gain, mode, replay_gain_preamp_db.load(),
+                                        prevent_clipping.load());
+  });
+}
 
 Result<std::unique_ptr<AppServices>> AppServices::create(const std::filesystem::path& data_dir, bool null_audio) {
   std::error_code ec;

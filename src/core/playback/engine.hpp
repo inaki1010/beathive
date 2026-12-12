@@ -15,6 +15,7 @@
 #include "core/model/ids.hpp"
 #include "core/playback/audio_output.hpp"
 #include "core/playback/decoder.hpp"
+#include "core/playback/dsp.hpp"
 #include "core/playback/ring_buffer.hpp"
 
 namespace bh::playback {
@@ -23,6 +24,7 @@ struct PlayItem {
   TrackId id;
   std::filesystem::path path;
   std::uint64_t tag = 0;  // opaque to the engine, echoed in events (the controller uses the queue entry id)
+  float gain = 1.0f;      // linear gain applied while decoding (ReplayGain)
 };
 
 enum class PlayState { Stopped, Playing, Paused };
@@ -82,6 +84,8 @@ class Engine {
 
   void set_volume(float linear);  // 0..1
   void set_muted(bool muted);
+  // Takes effect within one device buffer.
+  void set_equalizer(bool enabled, const std::array<float, Equalizer::kBands>& gains_db, float preamp_db);
   void set_output_device(std::string device_id);  // "" = default; playback continues on the new device
 
   PlayState state() const { return state_.load(); }
@@ -154,9 +158,17 @@ class Engine {
   AudioFormat format_{};
   float gain_ = 1.0f;  // callback-owned ramp state
   float fade_ = 1.0f;
+  std::array<std::atomic<float>, Equalizer::kBands> eq_gains_{};
+  std::atomic<float> eq_preamp_{0.0f};
+  std::atomic<bool> eq_enabled_{false};
+  std::atomic<std::uint32_t> eq_version_{0};
+  std::uint32_t eq_applied_ = ~0u;  // callback-owned
+  int eq_rate_ = 0;
+  Equalizer eq_;
 
   // Decoder-thread only.
   std::unique_ptr<IDecoder> decoder_;
+  float decoder_gain_ = 1.0f;
   std::uint64_t written_ = 0;  // frames pushed into the ring
   std::vector<float> chunk_;
   bool output_open_ = false;

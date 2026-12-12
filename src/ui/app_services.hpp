@@ -1,8 +1,10 @@
 #pragma once
+#include <atomic>
 #include <filesystem>
 #include <memory>
 
 #include "core/db/sqlite.hpp"
+#include "core/model/settings.hpp"
 #include "core/playback/controller.hpp"
 #include "core/playback/engine.hpp"
 
@@ -21,6 +23,13 @@ struct AppServices {
   db::Database playback_db;
   playback::Engine engine;
   playback::PlaybackController controller;
+
+  // ReplayGain, read by the controller when it starts or queues a track. Call
+  // apply_replay_gain() after changing them so the already-queued next track follows.
+  std::atomic<ReplayGainMode> replay_gain{ReplayGainMode::Off};
+  std::atomic<float> replay_gain_preamp_db{0.0f};
+  std::atomic<bool> prevent_clipping{true};
+  void apply_replay_gain() { controller.refresh_next(); }
 
   // `null_audio` uses a silent real-time device (for headless runs and screenshots).
   static Result<std::unique_ptr<AppServices>> create(const std::filesystem::path& data_dir, bool null_audio);

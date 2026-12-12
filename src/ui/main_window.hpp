@@ -17,6 +17,7 @@
 #include "ui/cover_cache.hpp"
 #include "ui/album_tracks_view.hpp"
 #include "ui/controls.hpp"
+#include "ui/equalizer_dialog.hpp"
 #include "ui/filter_browser.hpp"
 #include "ui/genres_view.hpp"
 #include "ui/glyphs.hpp"
@@ -85,6 +86,7 @@ class MainWindow : public QMainWindow {
   void on_tick();
 
   std::vector<TrackId> selected_ids() const;
+  std::vector<int> selected_rows() const;
   void show_track_menu(const QPoint& pos);
   // Adds "Find Lyrics Online" and "Remove Lyric File" for `ids`; returns those two actions.
   std::pair<QAction*, QAction*> add_lyrics_actions(QMenu& menu, const std::vector<TrackId>& ids);
@@ -95,6 +97,19 @@ class MainWindow : public QMainWindow {
   // Previews and applies fix_featured_artists() to `ids` (empty = the whole library).
   void fix_featured_artists_dialog(std::vector<TrackId> ids);
   void lastfm_settings_dialog();
+  // Playlists.
+  void reload_playlists();
+  std::optional<PlaylistId> new_playlist_dialog(const std::vector<TrackId>& tracks = {});
+  void add_to_playlist(PlaylistId id, const std::vector<TrackId>& tracks);
+  void add_playlist_menu(QMenu& menu, const std::vector<TrackId>& tracks);
+  void show_playlist_menu(std::optional<PlaylistId> id, const QPoint& global);
+  void move_playlist_rows(std::vector<int> rows, int before);
+  void remove_playlist_rows(const std::vector<int>& rows);
+  void import_m3u();
+  void export_m3u(PlaylistId id);
+  void equalizer_dialog();
+  void apply_audio_settings();
+  EqualizerSettings equalizer_settings() const;
   void personalize_dialog();
   Personalization personalization() const;  // what is in effect now
   void apply_personalization(const Personalization& p, bool theme_too);
@@ -146,6 +161,9 @@ class MainWindow : public QMainWindow {
   QAction *filter_action_, *side_action_;
   Personalization prefs_;
   QPointer<PersonalizeDialog> personalize_;
+  QPointer<EqualizerDialog> equalizer_;
+  std::vector<std::pair<ReplayGainMode, QAction*>> rg_mode_actions_;
+  QAction* prevent_clipping_action_ = nullptr;
 
   QTimer reload_timer_, search_timer_, tick_;
   SortField sort_field_ = SortField::Artist;
@@ -156,6 +174,10 @@ class MainWindow : public QMainWindow {
   TrackId shown_track_;
   TrackId stage_track_;
   TrackId lastfm_announced_track_;
+  // The open playlist: its kind, and for each visible row its index in the playlist (rows can be
+  // a filtered subset while searching).
+  bool playlist_manual_ = false;
+  std::vector<std::size_t> playlist_rows_;
 };
 
 }  // namespace bh::ui

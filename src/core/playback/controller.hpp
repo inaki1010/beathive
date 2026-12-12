@@ -34,6 +34,10 @@ class PlaybackController {
 
   // Queue or now-playing changed.
   void set_on_changed(std::function<void()> cb);
+  // Linear gain for a track (ReplayGain); called with the controller lock held. Unset = 1.0.
+  void set_gain_resolver(std::function<float(TrackId)> gain);
+  // Re-resolves the gapless "up next" item, e.g. after the ReplayGain mode changed.
+  void refresh_next();
   // A track could not be played and was skipped.
   void set_on_skipped(std::function<void(TrackId, const Error&)> cb);
 
@@ -67,6 +71,7 @@ class PlaybackController {
 
   Engine& engine_;
   Resolver resolver_;
+  std::function<float(TrackId)> gain_;
   mutable std::mutex mu_;
   PlayQueue queue_;
   std::uint64_t now_tag_ = 0;

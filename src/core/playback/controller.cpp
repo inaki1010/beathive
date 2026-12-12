@@ -42,7 +42,17 @@ std::optional<PlayItem> PlaybackController::make_item_locked(const QueueEntry& e
     if (why) *why = {ErrorCode::NotFound, "track is no longer in the library"};
     return std::nullopt;
   }
-  return PlayItem{e.track, std::move(*path), e.entry_id};
+  return PlayItem{e.track, std::move(*path), e.entry_id, gain_ ? gain_(e.track) : 1.0f};
+}
+
+void PlaybackController::set_gain_resolver(std::function<float(TrackId)> gain) {
+  std::lock_guard lk(mu_);
+  gain_ = std::move(gain);
+}
+
+void PlaybackController::refresh_next() {
+  std::lock_guard lk(mu_);
+  if (now_tag_) refresh_next_locked();
 }
 
 void PlaybackController::report_skip_locked(TrackId id, const Error& e) {

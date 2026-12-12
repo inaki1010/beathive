@@ -20,6 +20,7 @@ add_executable(bh_tests
   unit/cover_finder_test.cpp
   unit/cover_choice_test.cpp
   unit/ring_test.cpp
+  unit/dsp_test.cpp
   unit/decoder_test.cpp
   unit/engine_test.cpp
   unit/controller_test.cpp

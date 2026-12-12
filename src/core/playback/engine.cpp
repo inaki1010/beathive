@@ -101,6 +101,13 @@ void Engine::seek(std::chrono::milliseconds position) {
 void Engine::set_volume(float v) { volume_ = std::clamp(v, 0.0f, 1.0f); }
 void Engine::set_muted(bool m) { muted_ = m; }
 
+void Engine::set_equalizer(bool enabled, const std::array<float, Equalizer::kBands>& gains_db, float preamp_db) {
+  for (std::size_t b = 0; b < gains_db.size(); ++b) eq_gains_[b].store(gains_db[b], std::memory_order_relaxed);
+  eq_preamp_.store(preamp_db, std::memory_order_relaxed);
+  eq_enabled_.store(enabled, std::memory_order_relaxed);
+  eq_version_.fetch_add(1, std::memory_order_release);
+}
+
 void Engine::set_output_device(std::string id) {
   {
     std::lock_guard lk(mu_);
@@ -156,6 +163,18 @@ void Engine::render(float* out, std::size_t frames) {
   const std::size_t got = ring_->read(out, frames * ch) / ch;
   std::memset(out + got * ch, 0, (frames - got) * ch * sizeof(float));  // underrun -> silence
 
+  const auto eq_version = eq_version_.load(std::memory_order_acquire);
+  if (eq_version != eq_applied_ || eq_rate_ != format_.sample_rate) {
+    if (eq_rate_ != format_.sample_rate) eq_.reset();
+    std::array<float, Equalizer::kBands> gains;
+    for (std::size_t b = 0; b < gains.size(); ++b) gains[b] = eq_gains_[b].load(std::memory_order_relaxed);
+    eq_.configure(gains, eq_preamp_.load(std::memory_order_relaxed), format_.sample_rate);
+    eq_applied_ = eq_version;
+    eq_rate_ = format_.sample_rate;
+  }
+  const bool eq_on = eq_enabled_.load(std::memory_order_relaxed);
+  if (eq_on) eq_.process(out, frames, ch);
+
   // Ramp volume and pause-fade across the buffer so changes never click.
   // (Interpolated per sample rather than accumulated, so the end point is exact.)
   const float g0 = gain_, f0 = fade_;
@@ -168,8 +187,10 @@ void Engine::render(float* out, std::size_t frames) {
     const float k = (g0 + (gain_target - g0) * t) * fade;
     float mono = 0.0f;
     for (std::size_t c = 0; c < ch; ++c) {
-      mono += out[i * ch + c];
-      out[i * ch + c] *= k;
+      float& v = out[i * ch + c];
+      if (eq_on) v = std::clamp(v, -1.0f, 1.0f);  // boosts must not wrap around in the device
+      mono += v;
+      v *= k;
     }
     scope_[scope_at++ % kScopeSize].store(mono * inv_ch * fade, std::memory_order_relaxed);
   }
@@ -316,6 +337,7 @@ void Engine::begin_item(const PlayItem& item, std::chrono::milliseconds start, b
     return;
   }
   decoder_ = std::move(*dec);
+  decoder_gain_ = item.gain;
   need_next_sent_ = false;
   if (start.count() > 0) (void)decoder_->seek(start);  // on failure we simply start from 0
 
@@ -337,6 +359,7 @@ bool Engine::open_next() {
     return false;
   }
   decoder_ = std::move(*dec);
+  decoder_gain_ = item.gain;
   std::lock_guard lk(mu_);
   segments_.push_back({item, written_, std::nullopt, decoder_->duration(), 0ms, true});
   return true;
@@ -370,6 +393,8 @@ bool Engine::produce() {
   if (ring_->write_available() < kChunkFrames * ch) return false;
 
   const std::size_t n = decoder_->read(chunk_.data(), kChunkFrames);
+  if (decoder_gain_ != 1.0f)
+    for (std::size_t i = 0; i < n * ch; ++i) chunk_[i] *= decoder_gain_;
   ring_->write(chunk_.data(), n * ch);
   written_ += n;
 

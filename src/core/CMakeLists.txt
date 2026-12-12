@@ -56,6 +56,7 @@ FetchContent_MakeAvailable(miniaudio)
 find_package(Threads REQUIRED)
 add_library(bh_playback STATIC
   playback/controller.cpp
+  playback/dsp.cpp
   playback/engine.cpp
   playback/ffmpeg_decoder.cpp
   playback/miniaudio_output.cpp

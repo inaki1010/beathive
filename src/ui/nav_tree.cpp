@@ -1,6 +1,10 @@
 #include "ui/nav_tree.hpp"
 
+#include <QContextMenuEvent>
+#include <QDragEnterEvent>
+#include <QDropEvent>
 #include <QHeaderView>
+#include <QMimeData>
 #include <QMouseEvent>
 #include <QLabel>
 #include <QResizeEvent>
@@ -10,11 +14,22 @@
 #include "ui/glyphs.hpp"
 #include "ui/qt_util.hpp"
 #include "ui/theme.hpp"
+#include "ui/track_table_model.hpp"
 
 namespace bh::ui {
 
 namespace {
 constexpr int kArtistRole = Qt::UserRole + 3;  // the artist name (may be empty: untagged)
+constexpr int kPlaylistRole = Qt::UserRole + 4;  // the playlist id
+
+// A glyph drawn small inside the row's 42 px icon slot (which is sized for artist pictures).
+QIcon small_glyph(Glyph g) {
+  const QIcon full = glyph_icon(g, theme().dim, theme().accent);
+  QIcon icon;
+  for (auto mode : {QIcon::Normal, QIcon::Selected, QIcon::Active})
+    icon.addPixmap(full.pixmap(QSize(20, 20), mode), mode);
+  return icon;
+}
 constexpr int kShortcutsHeight = 142;
 constexpr NavSource kSources[] = {NavSource::AllMusic, NavSource::RecentlyAdded, NavSource::RecentlyPlayed};
 constexpr Glyph kSourceGlyphs[] = {Glyph::Note, Glyph::PlusCircle, Glyph::Clock};
@@ -30,6 +45,9 @@ NavTree::NavTree(QWidget* parent) : QTreeWidget(parent) {
   setIconSize({42, 42});
   setMouseTracking(true);
   setFocusPolicy(Qt::NoFocus);
+  setAcceptDrops(true);
+  setDropIndicatorShown(true);
+  setDragDropMode(DropOnly);
 
   QFont f = font();
   f.setBold(true);
@@ -42,6 +60,11 @@ NavTree::NavTree(QWidget* parent) : QTreeWidget(parent) {
     it->setSizeHint(0, QSize(0, 42));
     return it;
   };
+  playlists_header_ = section(tr("PLAYLISTS"));
+  playlists_header_->setExpanded(true);
+  new_playlist_ = new QTreeWidgetItem(playlists_header_, QStringList(tr("New Playlist…")));
+  new_playlist_->setSizeHint(0, QSize(0, 34));
+  new_playlist_->setFlags(Qt::ItemIsEnabled);  // not selectable: clicking it asks for a name
   artists_header_ = section(tr("ARTISTS"));
   artists_header_->setExpanded(true);
   setViewportMargins(0, 0, 0, kShortcutsHeight);
@@ -82,6 +105,87 @@ NavTree::NavTree(QWidget* parent) : QTreeWidget(parent) {
 
 NavSource NavTree::current_source() const {
   return current_artist() ? NavSource::AllMusic : source_;
+}
+
+std::optional<PlaylistId> NavTree::current_playlist() const {
+  auto* it = currentItem();
+  if (it && it->data(0, kPlaylistRole).isValid()) return PlaylistId{it->data(0, kPlaylistRole).toLongLong()};
+  return std::nullopt;
+}
+
+void NavTree::set_playlists(const std::vector<Playlist>& playlists) {
+  const auto keep = current_playlist();
+  QSignalBlocker block(this);
+  for (int i = playlists_header_->childCount() - 1; i >= 0; --i)
+    if (playlists_header_->child(i) != new_playlist_) delete playlists_header_->takeChild(i);
+  QTreeWidgetItem* reselect = nullptr;
+  int at = 0;
+  for (const auto& p : playlists) {
+    auto* it = new QTreeWidgetItem(QStringList(qs(p.name)));
+    playlists_header_->insertChild(at++, it);
+    it->setData(0, kPlaylistRole, static_cast<qlonglong>(p.id.value));
+    it->setIcon(0, small_glyph(Glyph::Queue));
+    it->setSizeHint(0, QSize(0, 34));
+    if (keep && *keep == p.id) reselect = it;
+  }
+  const bool lost = keep && !reselect;
+  if (reselect) setCurrentItem(reselect);
+  else if (lost) select(NavSource::AllMusic);
+  block.unblock();
+  if (lost) emit selectionChanged();
+}
+
+void NavTree::select_playlist(PlaylistId id) {
+  for (int i = 0; i < playlists_header_->childCount(); ++i) {
+    auto* it = playlists_header_->child(i);
+    if (it->data(0, kPlaylistRole).toLongLong() == id.value) {
+      setCurrentItem(it);  // emits selectionChanged through currentItemChanged
+      return;
+    }
+  }
+}
+
+void NavTree::contextMenuEvent(QContextMenuEvent* e) {
+  auto* it = itemAt(e->pos());
+  if (!it) return;
+  if (it->data(0, kPlaylistRole).isValid())
+    emit playlistMenuRequested(PlaylistId{it->data(0, kPlaylistRole).toLongLong()}, e->globalPos());
+  else if (it == playlists_header_ || it == new_playlist_)
+    emit playlistMenuRequested(std::nullopt, e->globalPos());
+}
+
+namespace {
+bool drop_target(QTreeWidget* tree, const QPoint& pos, qlonglong* id) {
+  auto* it = tree->itemAt(pos);
+  if (!it || !it->data(0, kPlaylistRole).isValid()) return false;
+  if (id) *id = it->data(0, kPlaylistRole).toLongLong();
+  return true;
+}
+}  // namespace
+
+void NavTree::dragEnterEvent(QDragEnterEvent* e) {
+  if (e->mimeData()->hasFormat(TrackTableModel::kMimeType)) e->acceptProposedAction();
+  else e->ignore();
+}
+
+void NavTree::dragMoveEvent(QDragMoveEvent* e) {
+  if (e->mimeData()->hasFormat(TrackTableModel::kMimeType) && drop_target(this, e->position().toPoint(), nullptr)) {
+    e->setDropAction(Qt::CopyAction);
+    e->accept();
+  } else {
+    e->ignore();
+  }
+}
+
+void NavTree::dropEvent(QDropEvent* e) {
+  qlonglong id = 0;
+  if (!e->mimeData()->hasFormat(TrackTableModel::kMimeType) || !drop_target(this, e->position().toPoint(), &id)) {
+    e->ignore();
+    return;
+  }
+  e->setDropAction(Qt::CopyAction);
+  e->accept();
+  emit tracksDropped(PlaylistId{id}, TrackTableModel::decode_drag(e->mimeData()).ids);
 }
 
 std::optional<std::string> NavTree::current_artist() const {
@@ -132,6 +236,10 @@ void NavTree::mousePressEvent(QMouseEvent* e) {
       select(NavSource::AllMusic);
       return;
     }
+    if (it == new_playlist_) {
+      emit newPlaylistRequested();
+      return;
+    }
   }
   QTreeWidget::mousePressEvent(e);
 }
@@ -160,6 +268,10 @@ void NavTree::refresh_icons() {
     auto* item = *it;
     if (!item->parent())
       item->setData(0, Qt::ForegroundRole, QBrush(t.faint));
+    else if (item->data(0, kPlaylistRole).isValid())
+      item->setIcon(0, small_glyph(Glyph::Queue));
+    else if (item == new_playlist_)
+      item->setIcon(0, small_glyph(Glyph::PlusCircle));
   }
   for (int i = 0; i < 3; ++i)
     source_buttons_[i]->setIcon(glyph_icon(kSourceGlyphs[i], t.dim, t.accent));

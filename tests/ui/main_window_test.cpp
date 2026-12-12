@@ -20,6 +20,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "core/db/folder_repo.hpp"
+#include "core/db/playlist_repo.hpp"
 #include "core/db/track_repo.hpp"
 #include "core/library/scanner.hpp"
 #include "core/tags/tag_io.hpp"
@@ -578,4 +579,49 @@ TEST_CASE("ui: Fix Featured Artists splits guests into their own artists") {
   auto on_disk = tags::read_tags((*fixed)->file.path);
   REQUIRE(on_disk);
   CHECK(on_disk->tags.artists == std::vector<std::string>{"Lil Ugly Mane", "Denzel Curry"});
+}
+
+TEST_CASE("ui: a playlist keeps its own order, reorders by drag, and removes with Delete") {
+  App a;
+  auto* model = static_cast<TrackTableModel*>(a.table->model());
+  const auto library = model->ids();
+  REQUIRE(library.size() == 5);
+  db::PlaylistRepo repo(a.services->db);
+  const auto id = *repo.create_manual("Mix");
+  REQUIRE(repo.append_items(id, {library[3], library[1], library[4]}));
+  a.window->reload_all();
+
+  auto* nav = a.window->findChild<NavTree*>();
+  REQUIRE(nav);
+  nav->select_playlist(id);
+  REQUIRE(wait_until([&] { return model->ids() == std::vector<TrackId>{library[3], library[1], library[4]}; }));
+  CHECK(model->reorderable());
+
+  // Drag the last row to the top.
+  std::unique_ptr<QMimeData> drag(model->mimeData({model->index(2, 0)}));
+  model->dropMimeData(drag.get(), Qt::MoveAction, 0, 0, {});
+  REQUIRE(wait_until([&] { return model->ids() == std::vector<TrackId>{library[4], library[3], library[1]}; }));
+  CHECK((*repo.get(id))->items == std::vector<TrackId>{library[4], library[3], library[1]});
+
+  // Remove the middle row.
+  a.table->setFocus();
+  a.table->selectRow(1);
+  QTest::keyClick(a.table, Qt::Key_Delete);
+  REQUIRE(wait_until([&] { return model->ids() == std::vector<TrackId>{library[4], library[1]}; }));
+  CHECK((*repo.get(id))->items == std::vector<TrackId>{library[4], library[1]});
+
+  // Searching narrows the playlist and turns off reordering.
+  a.search->setText("zzzzqqq");
+  REQUIRE(wait_until([&] { return model->ids().empty(); }));
+  CHECK_FALSE(model->reorderable());
+}
+
+TEST_CASE("ui: equalizer and replay gain settings are saved and restored") {
+  App a;
+  a.settings->setValue("playback/replay_gain", 2);
+  a.settings->setValue("eq/enabled", true);
+  a.settings->setValue("eq/gains", QVariantList{3.0, 0, 0, 0, 0, 0, 0, 0, 0, -3.0});
+  a.window.reset();
+  a.window = std::make_unique<MainWindow>(*a.services, *a.settings);
+  CHECK(a.services->replay_gain.load() == ReplayGainMode::Album);
 }

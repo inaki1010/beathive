@@ -1,5 +1,9 @@
 #include "ui/track_table_model.hpp"
 
+#include <QDataStream>
+#include <QIODevice>
+#include <algorithm>
+
 #include <QDateTime>
 #include <QFont>
 
@@ -157,6 +161,60 @@ QVariant TrackTableModel::data(const QModelIndex& index, int role) const {
     case Codec: return qs(text::to_lower(t->audio.codec)).toUpper();
   }
   return {};
+}
+
+// ------------------------------------------------------------ drag and drop
+
+Qt::ItemFlags TrackTableModel::flags(const QModelIndex& index) const {
+  auto f = QAbstractTableModel::flags(index);
+  if (index.isValid()) f |= Qt::ItemIsDragEnabled;
+  else if (reorderable_) f |= Qt::ItemIsDropEnabled;  // dropping past the last row
+  return f;
+}
+
+QStringList TrackTableModel::mimeTypes() const { return {QString::fromLatin1(kMimeType)}; }
+
+QMimeData* TrackTableModel::mimeData(const QModelIndexList& indexes) const {
+  std::vector<int> rows;
+  for (const auto& i : indexes) rows.push_back(i.row());
+  std::sort(rows.begin(), rows.end());
+  rows.erase(std::unique(rows.begin(), rows.end()), rows.end());
+  QByteArray bytes;
+  QDataStream out(&bytes, QIODevice::WriteOnly);
+  out << static_cast<qint32>(rows.size());
+  for (int r : rows) out << static_cast<qint32>(r) << static_cast<qint64>(id_at(r).value);
+  auto* data = new QMimeData;
+  data->setData(QString::fromLatin1(kMimeType), bytes);
+  return data;
+}
+
+TrackTableModel::DragData TrackTableModel::decode_drag(const QMimeData* data) {
+  DragData d;
+  QByteArray bytes = data->data(QString::fromLatin1(kMimeType));
+  QDataStream in(&bytes, QIODevice::ReadOnly);
+  qint32 n = 0;
+  in >> n;
+  for (qint32 i = 0; i < n && !in.atEnd(); ++i) {
+    qint32 row = 0;
+    qint64 id = 0;
+    in >> row >> id;
+    d.rows.push_back(row);
+    d.ids.emplace_back(id);
+  }
+  return d;
+}
+
+bool TrackTableModel::canDropMimeData(const QMimeData* data, Qt::DropAction, int, int, const QModelIndex&) const {
+  return reorderable_ && data->hasFormat(QString::fromLatin1(kMimeType));
+}
+
+bool TrackTableModel::dropMimeData(const QMimeData* data, Qt::DropAction action, int row, int, const QModelIndex& parent) {
+  if (!canDropMimeData(data, action, row, 0, parent)) return false;
+  int before = row >= 0 ? row : parent.isValid() ? parent.row() : rowCount();
+  auto drag = decode_drag(data);
+  if (drag.rows.empty()) return false;
+  emit move_requested(std::move(drag.rows), before);
+  return false;  // the list is rebuilt from the playlist; don't let the view remove rows
 }
 
 }  // namespace bh::ui

@@ -24,9 +24,17 @@ Switch with Ctrl+1 to Ctrl+5:
 
 An artist sidebar (F8) and filter browser (F7) narrow any view. Ctrl+F searches the whole library.
 
+### Playlists
+- Create one with **New Playlist…** in the sidebar, or right-click songs ▸ **Add to Playlist ▸ New Playlist…**.
+- Add songs by dragging them onto a playlist in the sidebar, or with right-click ▸ **Add to Playlist**.
+- Drag rows to reorder them. Delete (or right-click ▸ **Remove from Playlist**) removes songs from the playlist, not from your library.
+- Right-click a playlist to play, shuffle, rename, delete or export it as M3U. **Import M3U…** is on the same menu.
+
 ### Playback
 - Gapless, FFmpeg decoding, miniaudio output.
 - Queue with shuffle, repeat and Play Next.
+- 10-band equalizer with presets and pre-amp (**Playback ▸ Equalizer…**, Ctrl+E). Changes are heard immediately.
+- Optional ReplayGain (**Playback ▸ ReplayGain**): Off, Track or Album, using the files' ReplayGain tags, with clipping prevention. Off by default.
 - Linux media keys and desktop controls via MPRIS.
 - Optional Last.fm scrobbling.
 
@@ -102,6 +110,7 @@ A track is scrobbled after half its length or four minutes, whichever comes firs
 | Ctrl+1 … Ctrl+5 | Tracks, Album & Tracks, Album Covers, Genres, Now Playing |
 | Ctrl+F | Search |
 | Ctrl+O | Library folders |
+| Ctrl+E | Equalizer |
 | F5 | Rescan |
 | F7 / F8 | Filter browser / sidebar |
 | Ctrl+, | Personalize |

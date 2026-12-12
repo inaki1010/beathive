@@ -9,6 +9,7 @@ add_library(bh_ui STATIC
   controls.cpp
   cover_cache.cpp
   cover_picker.cpp
+  equalizer_dialog.cpp
   filter_browser.cpp
   genres_view.cpp
   personalize_dialog.cpp

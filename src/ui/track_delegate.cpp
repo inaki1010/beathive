@@ -15,9 +15,39 @@ constexpr qreal kStar = 13;
 constexpr qreal kStarGap = 2;
 }  // namespace
 
+// The Rating cell: a heart, then five stars.
+constexpr qreal kHeart = 14;
+constexpr qreal kHeartGap = 5;
+
+QRectF TrackDelegate::heart_rect(const QRect& cell) {
+  return QRectF(cell.left() + kPad, cell.center().y() - kHeart / 2.0 + 0.5, kHeart, kHeart);
+}
+
 QRectF TrackDelegate::star_rect(const QRect& cell, int i) {
   const qreal y = cell.center().y() - kStar / 2.0 + 0.5;
-  return QRectF(cell.left() + kPad + i * (kStar + kStarGap), y, kStar, kStar);
+  return QRectF(cell.left() + kPad + kHeart + kHeartGap + i * (kStar + kStarGap), y, kStar, kStar);
+}
+
+void TrackDelegate::paint_rating(QPainter& p, const QRect& cell, int stars, bool loved, bool show_empty) {
+  const Theme& t = theme();
+  if (loved) paint_glyph(p, Glyph::Heart, heart_rect(cell), heart_color());
+  else if (show_empty) paint_glyph(p, Glyph::HeartOutline, heart_rect(cell), t.faint);
+  for (int i = 0; i < 5; ++i) {
+    if (i < stars) paint_glyph(p, Glyph::Star, star_rect(cell, i), t.accent);
+    else if (show_empty) paint_glyph(p, Glyph::StarOutline, star_rect(cell, i), t.faint);
+  }
+}
+
+int TrackDelegate::rating_hit(const QRect& cell, const QPointF& pos) {
+  if (heart_rect(cell).adjusted(-3, -4, 3, 4).contains(pos)) return 0;
+  for (int i = 0; i < 5; ++i)
+    if (star_rect(cell, i).adjusted(-1, -4, 1, 4).contains(pos)) return i + 1;
+  return -1;
+}
+
+const QColor& TrackDelegate::heart_color() {
+  static const QColor red(0xE5, 0x48, 0x4D);
+  return red;
 }
 
 QSize TrackDelegate::sizeHint(const QStyleOptionViewItem& opt, const QModelIndex& idx) const {
@@ -41,11 +71,7 @@ void TrackDelegate::paint(QPainter* p, const QStyleOptionViewItem& opt, const QM
   const QRect inner = opt.rect.adjusted(kPad, 0, -kPad, 0);
 
   if (kind == CellKind::Rating) {
-    const int stars = idx.data(RatingRole).toInt();
-    for (int i = 0; i < 5; ++i) {
-      if (i < stars) paint_glyph(*p, Glyph::Star, star_rect(opt.rect, i), t.accent);
-      else if (selected || hot) paint_glyph(*p, Glyph::StarOutline, star_rect(opt.rect, i), t.faint);
-    }
+    paint_rating(*p, opt.rect, idx.data(RatingRole).toInt(), idx.data(LovedRole).toBool(), selected || hot);
     p->restore();
     return;
   }
@@ -99,13 +125,16 @@ void TrackDelegate::paint(QPainter* p, const QStyleOptionViewItem& opt, const QM
 bool TrackDelegate::editorEvent(QEvent* e, QAbstractItemModel* m, const QStyleOptionViewItem& opt, const QModelIndex& idx) {
   if (e->type() == QEvent::MouseButtonRelease && idx.data(KindRole).toInt() == static_cast<int>(CellKind::Rating)) {
     auto* me = static_cast<QMouseEvent*>(e);
-    if (me->button() == Qt::LeftButton)
-      for (int i = 0; i < 5; ++i)
-        if (star_rect(opt.rect, i).adjusted(-1, -4, 1, 4).contains(me->position())) {
-          const int cur = idx.data(RatingRole).toInt();
-          emit rating_clicked(idx, cur == i + 1 ? 0 : i + 1);  // clicking the current rating clears it
-          return true;
-        }
+    const int hit = me->button() == Qt::LeftButton ? rating_hit(opt.rect, me->position()) : -1;
+    if (hit == 0) {
+      emit loved_clicked(idx, !idx.data(LovedRole).toBool());
+      return true;
+    }
+    if (hit > 0) {
+      const int cur = idx.data(RatingRole).toInt();
+      emit rating_clicked(idx, cur == hit ? 0 : hit);  // clicking the current rating clears it
+      return true;
+    }
   }
   return QStyledItemDelegate::editorEvent(e, m, opt, idx);
 }

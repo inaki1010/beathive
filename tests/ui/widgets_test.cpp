@@ -116,3 +116,15 @@ TEST_CASE("the cover cache stays within its memory budget and can hand back any 
   CHECK(covers.cached_any(ids.back(), 128).width() == 256);  // a larger size stands in
   CHECK(covers.get(ids.front(), 256).width() == 256);  // and a dropped cover loads again
 }
+
+#include "ui/updater.hpp"
+TEST_CASE("updater compares release versions") {
+  using bh::ui::Updater;
+  CHECK(Updater::newer("v0.1.27", "0.1.26"));
+  CHECK(Updater::newer("v0.2.0", "0.1.99"));
+  CHECK(Updater::newer("v0.1.10", "0.1.9"));
+  CHECK_FALSE(Updater::newer("v0.1.26", "0.1.26"));
+  CHECK_FALSE(Updater::newer("v0.1.25", "0.1.26"));
+  CHECK_FALSE(Updater::newer("v0.1.27", ""));  // development builds never update
+  CHECK_FALSE(Updater::newer("garbage", "0.1.26"));
+}

@@ -218,6 +218,25 @@ void paint_glyph(QPainter& p, Glyph g, const QRectF& r, const QColor& c, int lev
       p.setBrush(Qt::NoBrush);
       p.drawPolygon(star());
       break;
+    case Glyph::Heart:
+    case Glyph::HeartOutline: {
+      QPainterPath heart;
+      heart.moveTo(12, 20.5);
+      heart.cubicTo(5, 15.5, 2.5, 12, 2.5, 8.5);
+      heart.cubicTo(2.5, 5.5, 4.8, 3.5, 7.4, 3.5);
+      heart.cubicTo(9.4, 3.5, 11, 4.7, 12, 6.4);
+      heart.cubicTo(13, 4.7, 14.6, 3.5, 16.6, 3.5);
+      heart.cubicTo(19.2, 3.5, 21.5, 5.5, 21.5, 8.5);
+      heart.cubicTo(21.5, 12, 19, 15.5, 12, 20.5);
+      heart.closeSubpath();
+      if (g == Glyph::Heart) fill();
+      else {
+        p.setPen(QPen(c, 1.7, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setBrush(Qt::NoBrush);
+      }
+      p.drawPath(heart);
+      break;
+    }
     case Glyph::Hex:
       fill();
       p.drawPolygon(regular(6, 10.2, -90));
@@ -284,7 +303,9 @@ void IconButton::paintEvent(QPaintEvent*) {
         p.setBrush(QColor(255, 255, 255, isDown() ? 48 : 30));
         p.drawEllipse(box.adjusted(1, 1, -1, -1));
       }
-      ink = !isEnabled() ? QColor(255, 255, 255, 80) : QColor(255, 255, 255, hot || isChecked() ? 255 : 200);
+      ink = !isEnabled() ? QColor(255, 255, 255, 80)
+            : isChecked() && checked_color_.isValid() ? checked_color_
+                                                      : QColor(255, 255, 255, hot || isChecked() ? 255 : 200);
     }
   } else if (look_ == Look::Round) {
     QColor bg = t.accent;
@@ -301,7 +322,7 @@ void IconButton::paintEvent(QPaintEvent*) {
       p.setBrush(t.hover);
       p.drawRoundedRect(box.adjusted(1, 1, -1, -1), 7, 7);
     }
-    ink = !isEnabled() ? t.faint : isChecked() ? t.accent : hot ? t.text : t.dim;
+    ink = !isEnabled() ? t.faint : isChecked() ? (checked_color_.isValid() ? checked_color_ : t.accent) : hot ? t.text : t.dim;
   }
   const QRectF g(box.center().x() - glyph_px_ / 2.0, box.center().y() - glyph_px_ / 2.0, glyph_px_, glyph_px_);
   paint_glyph(p, glyph_, g, ink, level_);

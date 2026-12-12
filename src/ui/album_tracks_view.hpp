@@ -40,6 +40,8 @@ class AlbumTracksView : public QAbstractScrollArea {
  signals:
   void play_requested(int block, int row, bool album_current);  // row = the track to start from
   void context_requested(int block, int row, const QPoint& global_pos);
+  void rating_requested(TrackId track, int stars);
+  void loved_requested(TrackId track, bool loved);
 
  protected:
   void paintEvent(QPaintEvent*) override;
@@ -72,6 +74,8 @@ class AlbumTracksView : public QAbstractScrollArea {
   QRect cover_rect(const Block&) const;
   QRect play_rect(const Block&) const;
   int rows_top(const Block& b) const;
+  QRect row_rect(const Block& b, int row) const;     // content coordinates
+  static QRect rating_rect(const QRect& row);         // the heart and stars within a row
   void relayout();
   void paint_block(QPainter& p, int index);
   void select(Pos p);

@@ -51,6 +51,7 @@
 #include "ui/cover_picker.hpp"
 #include "ui/glyphs.hpp"
 #include "ui/item_roles.hpp"
+#include "ui/lastfm_dialog.hpp"
 #include "ui/library_dialog.hpp"
 #include "ui/qt_util.hpp"
 #include "ui/theme.hpp"
@@ -72,6 +73,7 @@ float slider_to_gain(int percent) {
 }
 
 constexpr int kRecentLimit = 500;
+constexpr int kRatingWidth = TrackDelegate::kRatingWidth;
 
 QString count_text(std::size_t n) { return n == 1 ? QObject::tr("1 track") : QObject::tr("%1 tracks").arg(n); }
 
@@ -88,7 +90,8 @@ MainWindow::MainWindow(AppServices& app, QSettings& settings, QWidget* parent)
       bridge_(app.controller),
       library_(app.db_path),
       lastfm_(settings),
-      lyrics_(app.data_dir / "lyrics") {
+      lyrics_(app.data_dir / "lyrics"),
+      updater_(settings) {
   setWindowTitle("BeatHive");
   resize(1280, 780);
   build_ui();
@@ -213,7 +216,7 @@ void MainWindow::build_ui() {
   header->setHighlightSections(false);
 
   // Sensible first-run layout.
-  const int widths[TrackTableModel::ColumnCount] = {44, 220, 150, 170, 120, 100, 66, 66, 92, 74, 100, 80, 70};
+  const int widths[TrackTableModel::ColumnCount] = {44, 220, 150, 170, 120, 100, 66, 66, kRatingWidth, 74, 100, 80, 70};
   for (int c = 0; c < TrackTableModel::ColumnCount; ++c) table_->setColumnWidth(c, widths[c]);
   for (int c : {TrackTableModel::AlbumArtist, TrackTableModel::Genre, TrackTableModel::DateAdded, TrackTableModel::Bitrate, TrackTableModel::Codec})
     table_->setColumnHidden(c, true);
@@ -269,6 +272,11 @@ void MainWindow::build_ui() {
   views_->addWidget(album_tracks_view_);
   views_->addWidget(albums_grid_);
   views_->addWidget(genres_view_);
+  playlists_view_ = new PlaylistsView(covers_, center);
+  views_->addWidget(playlists_view_);
+  playlist_head_ = new PlaylistHead(center);
+  playlist_head_->hide();
+  clay->addWidget(playlist_head_);
   now_playing_stage_ = new NowPlayingStage(covers_, lyrics_, center);
   now_playing_stage_->set_audio_tap([this](std::span<float> out) { return app_.engine.recent_samples(out); });
   views_->addWidget(now_playing_stage_);
@@ -413,23 +421,61 @@ void MainWindow::build_ui() {
   progress_->hide();
   statusBar()->addWidget(status_label_, 1);
   statusBar()->addPermanentWidget(progress_);
+  update_button_ = new QPushButton(this);
+  update_button_->setProperty("accent", true);
+  update_button_->setCursor(Qt::PointingHandCursor);
+  update_button_->hide();
+  statusBar()->addPermanentWidget(update_button_);
+  connect(update_button_, &QPushButton::clicked, this, &MainWindow::install_update);
+  connect(&updater_, &Updater::downloading, this, [this](const QString& v) {
+    statusBar()->showMessage(tr("Downloading BeatHive %1…").arg(v), 8000);
+  });
+  connect(&updater_, &Updater::updateReady, this, [this](const QString& v) {
+    update_button_->setText(tr("Restart to update to %1").arg(v));
+    update_button_->show();
+  });
+  connect(&updater_, &Updater::upToDate, this, [this] {
+    QMessageBox::information(this, tr("Check for Updates"), tr("You have the latest BeatHive (%1).").arg(Updater::current_version()));
+  });
+  connect(&updater_, &Updater::failed, this, [this](const QString& msg, bool user_asked) {
+    if (user_asked) QMessageBox::information(this, tr("Check for Updates"), msg);
+  });
 
   // --- wiring ---
   connect(nav_, &NavTree::selectionChanged, this, [this] {
+    if (const auto pid = nav_->current_playlist()) return open_playlist(*pid);
     user_sorted_ = false;
-    // Picking an artist or a library source from Now Playing means "show me that": go back to
-    // the library view used last.
-    if (view_selector_->mode() == ViewMode::NowPlaying) view_selector_->set_mode(last_browse_mode_);
-    if (nav_->current_playlist() && view_selector_->mode() != ViewMode::Tracks) view_selector_->set_mode(ViewMode::Tracks);
+    // Picking an artist or a library source from Now Playing or Playlists means "show me that": go
+    // back to the library view used last.
+    const auto mode = view_selector_->mode();
+    if (mode == ViewMode::NowPlaying || mode == ViewMode::Playlists) view_selector_->set_mode(last_library_mode_);
     reload_timer_.start();
   });
   connect(nav_, &NavTree::newPlaylistRequested, this, [this] { new_playlist_dialog(); });
+  connect(playlists_view_, &PlaylistsView::newRequested, this, [this] { new_playlist_dialog(); });
+  connect(playlists_view_, &PlaylistsView::importRequested, this, &MainWindow::import_m3u);
+  connect(playlists_view_->grid(), &TileGrid::activated, this, [this](int i) {
+    if (i >= 0 && static_cast<std::size_t>(i) < playlists_.size()) open_playlist(playlists_[static_cast<std::size_t>(i)].id);
+  });
+  connect(playlists_view_->grid(), &TileGrid::play_requested, this, [this](int i, int, bool) {
+    if (i >= 0 && static_cast<std::size_t>(i) < playlists_.size()) play_playlist(playlists_[static_cast<std::size_t>(i)].id, false);
+  });
+  connect(playlists_view_->grid(), &TileGrid::context_requested, this, [this](int i, const QPoint& global) {
+    if (i >= 0 && static_cast<std::size_t>(i) < playlists_.size()) show_playlist_menu(playlists_[static_cast<std::size_t>(i)].id, global);
+  });
+  connect(playlist_head_, &PlaylistHead::backRequested, this, &MainWindow::close_playlist);
+  connect(playlist_head_, &PlaylistHead::playRequested, this, [this](bool shuffle) {
+    if (open_playlist_) play_playlist(*open_playlist_, shuffle);
+  });
+  connect(playlist_head_, &PlaylistHead::menuRequested, this, [this](const QPoint& global) {
+    if (open_playlist_) show_playlist_menu(open_playlist_, global);
+  });
   connect(nav_, &NavTree::playlistMenuRequested, this, &MainWindow::show_playlist_menu);
   connect(nav_, &NavTree::tracksDropped, this, &MainWindow::add_to_playlist);
   connect(&model_, &TrackTableModel::move_requested, this, &MainWindow::move_playlist_rows);
   auto* remove_rows = new QShortcut(QKeySequence::Delete, table_, nullptr, nullptr, Qt::WidgetShortcut);
   connect(remove_rows, &QShortcut::activated, this, [this] {
-    if (nav_->current_playlist() && playlist_manual_) remove_playlist_rows(selected_rows());
+    if (current_playlist() && playlist_manual_) remove_playlist_rows(selected_rows());
   });
   connect(search_, &QLineEdit::textChanged, this, [this] {
     artists_stale_ = true;
@@ -505,13 +551,16 @@ void MainWindow::build_ui() {
   });
   connect(header, &QHeaderView::customContextMenuRequested, this, &MainWindow::show_header_menu);
   connect(delegate, &TrackDelegate::rating_clicked, this, [this](const QModelIndex& i, int stars) {
-    const TrackId id = model_.id_at(i.row());
-    if (!id) return;
-    if (auto r = db::TrackRepo(app_.db).set_rating(id, Rating::clamped(stars)); !r) {
-      statusBar()->showMessage(tr("Couldn't save the rating: %1").arg(qs(r.error().message)), 6000);
-      return;
-    }
-    model_.refresh_track(id);
+    if (const TrackId id = model_.id_at(i.row())) set_rating(id, stars);
+  });
+  for (TileGrid* grid : {albums_grid_, genres_view_->albums_grid()}) {
+    connect(grid, &TileGrid::rating_requested, this, &MainWindow::set_rating);
+    connect(grid, &TileGrid::loved_requested, this, [this](TrackId id, bool loved) { set_loved({id}, loved); });
+  }
+  connect(album_tracks_view_, &AlbumTracksView::rating_requested, this, &MainWindow::set_rating);
+  connect(album_tracks_view_, &AlbumTracksView::loved_requested, this, [this](TrackId id, bool loved) { set_loved({id}, loved); });
+  connect(delegate, &TrackDelegate::loved_clicked, this, [this](const QModelIndex& i, bool loved) {
+    if (const TrackId id = model_.id_at(i.row())) set_loved({id}, loved);
   });
   connect(table_, &QTableView::doubleClicked, this, [this](const QModelIndex& i) { play_row(i.row()); });
   connect(table_, &QTableView::customContextMenuRequested, this, &MainWindow::show_track_menu);
@@ -595,6 +644,9 @@ void MainWindow::build_menus() {
     transport_->set_queue_checked(on);
   });
   connect(transport_, &TransportBar::queueToggled, side_action_, &QAction::setChecked);
+  connect(transport_, &TransportBar::lovedToggled, this, [this](bool loved) {
+    if (shown_track_) set_loved({shown_track_}, loved);
+  });
   connect(filter_button_, &QAbstractButton::toggled, filter_action_, &QAction::setChecked);
   connect(filter_action_, &QAction::toggled, filter_button_, [this](bool on) {
     QSignalBlocker b(filter_button_);
@@ -605,13 +657,15 @@ void MainWindow::build_menus() {
   album_tracks_view_action_ = view->addAction(tr("&Album && Tracks"));
   covers_view_action_ = view->addAction(tr("Album &Covers"));
   genres_view_action_ = view->addAction(tr("&Genres"));
+  playlists_view_action_ = view->addAction(tr("&Playlists"));
   now_playing_view_action_ = view->addAction(tr("&Now Playing"));
   tracks_view_action_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_1));
   album_tracks_view_action_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_2));
   covers_view_action_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_3));
   genres_view_action_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_4));
-  now_playing_view_action_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_5));
-  for (auto* a : {tracks_view_action_, album_tracks_view_action_, covers_view_action_, genres_view_action_, now_playing_view_action_}) {
+  playlists_view_action_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_5));
+  now_playing_view_action_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_6));
+  for (auto* a : {tracks_view_action_, album_tracks_view_action_, covers_view_action_, genres_view_action_, playlists_view_action_, now_playing_view_action_}) {
     a->setCheckable(true);
     modes->addAction(a);
   }
@@ -620,6 +674,7 @@ void MainWindow::build_menus() {
   connect(album_tracks_view_action_, &QAction::triggered, this, [this] { view_selector_->set_mode(ViewMode::AlbumTracks); });
   connect(covers_view_action_, &QAction::triggered, this, [this] { view_selector_->set_mode(ViewMode::Covers); });
   connect(genres_view_action_, &QAction::triggered, this, [this] { view_selector_->set_mode(ViewMode::Genres); });
+  connect(playlists_view_action_, &QAction::triggered, this, [this] { view_selector_->set_mode(ViewMode::Playlists); });
   connect(now_playing_view_action_, &QAction::triggered, this, [this] { view_selector_->set_mode(ViewMode::NowPlaying); });
   view->addSeparator();
   auto* personalize = view->addAction(tr("&Personalize…"), QKeySequence(Qt::CTRL | Qt::Key_Comma), this, &MainWindow::personalize_dialog);
@@ -667,10 +722,18 @@ void MainWindow::build_menus() {
   rg_hint->setEnabled(false);
 
   auto* help = menuBar()->addMenu(tr("&Help"));
+  help->addAction(tr("Check for &Updates…"), this, [this] { updater_.check(true); });
+  auto* auto_update = help->addAction(tr("Update &Automatically"));
+  auto_update->setCheckable(true);
+  auto_update->setChecked(updater_.automatic());
+  auto_update->setEnabled(updater_.supported());
+  connect(auto_update, &QAction::toggled, this, [this](bool on) { updater_.set_automatic(on); });
+  help->addSeparator();
   help->addAction(tr("&About BeatHive"), this, [this] {
+    const QString version = Updater::current_version();
     QMessageBox::about(this, tr("About BeatHive"),
-                       tr("<b>BeatHive</b> 0.1<br>A music library manager and player.<br><br>"
-                          "Development build."));
+                       tr("<b>BeatHive</b> %1<br>A music library manager and player.")
+                           .arg(version.isEmpty() ? tr("(development build)") : version));
   });
 }
 
@@ -693,12 +756,13 @@ void MainWindow::apply_personalization(const Personalization& p, bool theme_too)
     apply_theme(*qApp, p.theme, p.accent);
     sync_playback();  // cover placeholders and icons pick up the new colours
   }
-  for (TileGrid* grid : {albums_grid_, genres_view_->albums_grid(), genres_view_->genres_grid()}) grid->set_cover_size(p.cover_size);
+  for (TileGrid* grid : {albums_grid_, genres_view_->albums_grid(), genres_view_->genres_grid(), playlists_view_->grid()}) grid->set_cover_size(p.cover_size);
   for (TileGrid* grid : {albums_grid_, genres_view_->albums_grid()}) {
     grid->set_compact(p.compact_covers);
     grid->set_titles_visible(p.cover_titles);
   }
   nav_->set_library_shortcuts_visible(p.library_shortcuts);
+  nav_->set_playlists_visible(p.sidebar_playlists);
   now_playing_stage_->set_layout(p.stage_layout == Personalization::StageLayout::CoverAndLyrics ? NowPlayingStage::Layout::Album
                                  : p.stage_layout == Personalization::StageLayout::CoverOnly    ? NowPlayingStage::Layout::Cover
                                                                                                 : NowPlayingStage::Layout::Lyrics);
@@ -721,62 +785,8 @@ void MainWindow::personalize_dialog() {
 }
 
 void MainWindow::lastfm_settings_dialog() {
-  QDialog dialog(this);
-  dialog.setWindowTitle(tr("Last.fm"));
-  dialog.setMinimumWidth(380);
-  auto* layout = new QVBoxLayout(&dialog);
-  auto* account = new QLabel(&dialog);
-  auto* status = new QLabel(&dialog);
-  status->setWordWrap(true);
-  status->setOpenExternalLinks(true);
-  auto* connect_button = new QPushButton(&dialog);
-  auto* enabled = new QCheckBox(tr("Scrobble my playback"), &dialog);
-  auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
-  layout->addWidget(account);
-  layout->addWidget(connect_button, 0, Qt::AlignLeft);
-  layout->addWidget(enabled);
-  layout->addWidget(status);
-  layout->addStretch();
-  layout->addWidget(buttons);
-
-  auto refresh = [this, account, connect_button, enabled] {
-    if (!lastfm_.available()) {
-      account->setText(tr("Last.fm is not available in this build of BeatHive."));
-      connect_button->setEnabled(false);
-      connect_button->setText(tr("Connect Last.fm account"));
-    } else if (lastfm_.connected()) {
-      account->setText(tr("Connected as <b>%1</b>").arg(lastfm_.username().toHtmlEscaped()));
-      connect_button->setText(tr("Disconnect"));
-    } else if (lastfm_.connecting()) {
-      account->setText(tr("Waiting for approval on last.fm…"));
-      connect_button->setText(tr("Cancel"));
-    } else {
-      account->setText(tr("Connect your Last.fm account to scrobble what you play."));
-      connect_button->setText(tr("Connect Last.fm account…"));
-    }
-    const QSignalBlocker block(enabled);
-    enabled->setChecked(lastfm_.enabled());
-    enabled->setVisible(lastfm_.connected());
-  };
-  refresh();
-
-  connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-  connect(&lastfm_, &LastFmScrobbler::state_changed, &dialog, refresh);
-  connect(&lastfm_, &LastFmScrobbler::authorization_url_ready, &dialog, [status](const QUrl& url) {
-    status->setText(QObject::tr("Approve BeatHive in your browser; this window updates once you do. "
-                                "<a href=\"%1\">Open the page again</a>").arg(url.toString(QUrl::FullyEncoded)));
-  });
-  connect(&lastfm_, &LastFmScrobbler::authorization_finished, &dialog, [status](bool success, const QString& msg) {
-    status->setText(success ? QString() : msg.toHtmlEscaped());
-  });
-  connect(connect_button, &QPushButton::clicked, &dialog, [this, status] {
-    status->clear();
-    if (lastfm_.connected()) lastfm_.disconnect_account();
-    else if (lastfm_.connecting()) lastfm_.cancel_connect();
-    else lastfm_.connect_account();
-  });
-  connect(enabled, &QCheckBox::toggled, this, [this](bool on) {
-    lastfm_.set_enabled(on);
+  LastFmDialog dialog(lastfm_, this);
+  connect(&dialog, &LastFmDialog::scrobblingToggled, this, [this](bool on) {
     if (on && shown_track_)
       if (const Track* track = cache_.get(shown_track_)) lastfm_.send_now_playing(*track);
   });
@@ -784,10 +794,114 @@ void MainWindow::lastfm_settings_dialog() {
   // Closing the dialog mid-approval is fine: polling continues and the status bar reports the result.
 }
 
+void MainWindow::install_update() {
+  update_button_->setEnabled(false);
+  update_button_->setText(tr("Installing…"));
+  QApplication::processEvents();
+  QString error;
+  if (updater_.install(&error)) {
+    close();  // saves settings; the new version is already starting
+    qApp->quit();
+    return;
+  }
+  update_button_->setEnabled(true);
+  update_button_->setText(tr("Restart to update to %1").arg(updater_.ready_version()));
+  if (!error.isEmpty()) QMessageBox::warning(this, tr("Update"), error);
+}
+
+void MainWindow::set_rating(TrackId id, int stars) {
+  if (auto r = db::TrackRepo(app_.db).set_rating(id, Rating::clamped(stars)); !r) {
+    statusBar()->showMessage(tr("Couldn't save the rating: %1").arg(qs(r.error().message)), 6000);
+    return;
+  }
+  model_.refresh_track(id);
+  album_tracks_view_->viewport()->update();
+}
+
+void MainWindow::set_loved(const std::vector<TrackId>& ids, bool loved) {
+  db::TrackRepo repo(app_.db);
+  for (TrackId id : ids) {
+    if (auto r = repo.set_loved(id, loved); !r) {
+      statusBar()->showMessage(tr("Couldn't save the heart: %1").arg(qs(r.error().message)), 6000);
+      return;
+    }
+    model_.refresh_track(id);
+    if (const Track* t = cache_.get(id)) lastfm_.love(*t, loved);
+    if (id == shown_track_) transport_->set_loved(true, loved);
+  }
+  album_tracks_view_->viewport()->update();
+}
+
 // ------------------------------------------------------------ playlists
 
 void MainWindow::reload_playlists() {
-  if (auto list = db::PlaylistRepo(app_.db).list()) nav_->set_playlists(*list);
+  auto list = db::PlaylistRepo(app_.db).list();
+  playlists_ = list ? std::move(*list) : std::vector<Playlist>{};
+  nav_->set_playlists(playlists_);
+  if (open_playlist_ && std::none_of(playlists_.begin(), playlists_.end(), [this](const Playlist& p) { return p.id == *open_playlist_; }))
+    open_playlist_.reset();
+  if (view_selector_->mode() == ViewMode::Playlists && !open_playlist_) {
+    views_->setCurrentWidget(playlists_view_);
+    playlist_head_->hide();
+    reload_playlist_tiles();
+  }
+}
+
+void MainWindow::reload_playlist_tiles() {
+  std::vector<TileItem> items;
+  items.reserve(playlists_.size());
+  for (const auto& p : playlists_) {
+    const auto ids = playlist_track_ids(p.id);
+    TileItem item;
+    item.title = qs(p.name);
+    item.key = QString::number(p.id.value);
+    item.subtitle = count_text(ids.size());
+    for (std::size_t i = 0; i < ids.size() && i < 60 && item.mosaic.size() < 4; ++i) {
+      const Track* t = cache_.get(ids[i]);
+      if (!t || !t->art) continue;
+      if (!item.art) item.art = t->art;
+      if (std::find(item.mosaic.begin(), item.mosaic.end(), t->art) == item.mosaic.end()) item.mosaic.push_back(t->art);
+    }
+    items.push_back(std::move(item));
+  }
+  playlists_view_->grid()->set_items(std::move(items));
+  playlists_view_->set_meta(playlists_.empty() ? tr("No playlists yet. Make one with New Playlist, or right-click songs ▸ Add to Playlist.")
+                                               : playlists_.size() == 1 ? tr("1 playlist") : tr("%1 playlists").arg(playlists_.size()));
+}
+
+std::optional<PlaylistId> MainWindow::current_playlist() const {
+  return view_selector_->mode() == ViewMode::Playlists ? open_playlist_ : std::nullopt;
+}
+
+std::vector<TrackId> MainWindow::playlist_track_ids(PlaylistId id) {
+  auto pl = db::PlaylistRepo(app_.db).get(id);
+  if (!pl || !*pl) return {};
+  if ((*pl)->kind == PlaylistKind::Manual) return (*pl)->items;
+  auto r = db::Query(app_.db).resolve(*(*pl)->rules, std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now()));
+  return r ? std::move(*r) : std::vector<TrackId>{};
+}
+
+void MainWindow::open_playlist(PlaylistId id) {
+  open_playlist_ = id;
+  user_sorted_ = false;
+  table_->clearSelection();
+  if (view_selector_->mode() != ViewMode::Playlists) view_selector_->set_mode(ViewMode::Playlists);  // reloads
+  else set_view_mode(ViewMode::Playlists);
+  table_->scrollToTop();
+}
+
+void MainWindow::close_playlist() {
+  open_playlist_.reset();
+  user_sorted_ = false;
+  if (nav_->current_playlist()) nav_->select(NavSource::AllMusic);
+  if (view_selector_->mode() == ViewMode::Playlists) set_view_mode(ViewMode::Playlists);
+}
+
+void MainWindow::play_playlist(PlaylistId id, bool shuffle) {
+  const auto ids = playlist_track_ids(id);
+  if (ids.empty()) return;
+  app_.controller.set_shuffle(shuffle);
+  play_ids(ids, shuffle ? static_cast<int>(QRandomGenerator::global()->bounded(static_cast<quint32>(ids.size()))) : 0);
 }
 
 std::optional<PlaylistId> MainWindow::new_playlist_dialog(const std::vector<TrackId>& tracks) {
@@ -803,7 +917,7 @@ std::optional<PlaylistId> MainWindow::new_playlist_dialog(const std::vector<Trac
   }
   if (!tracks.empty()) (void)repo.append_items(*id, tracks);
   reload_playlists();
-  nav_->select_playlist(*id);
+  open_playlist(*id);
   return *id;
 }
 
@@ -818,7 +932,7 @@ void MainWindow::add_to_playlist(PlaylistId id, const std::vector<TrackId>& trac
   if (auto pl = repo.get(id); pl && *pl) name = qs((*pl)->name);
   statusBar()->showMessage(tracks.size() == 1 ? tr("Added 1 song to %1").arg(name)
                                               : tr("Added %1 songs to %2").arg(tracks.size()).arg(name), 4000);
-  if (nav_->current_playlist() == id) reload_tracks();
+  if (current_playlist() == id) reload_tracks();
 }
 
 void MainWindow::add_playlist_menu(QMenu& menu, const std::vector<TrackId>& tracks) {
@@ -840,20 +954,9 @@ void MainWindow::show_playlist_menu(std::optional<PlaylistId> id, const QPoint& 
     auto pl = db::PlaylistRepo(app_.db).get(*id);
     if (!pl || !*pl) return;
     const QString name = qs((*pl)->name);
-    auto tracks = [this, id] {
-      nav_->select_playlist(*id);
-      reload_tracks();
-      return model_.ids();
-    };
-    connect(menu.addAction(tr("Play")), &QAction::triggered, this, [this, tracks] {
-      if (auto ids = tracks(); !ids.empty()) app_.controller.play_tracks(ids);
-    });
-    connect(menu.addAction(tr("Shuffle Play")), &QAction::triggered, this, [this, tracks] {
-      auto ids = tracks();
-      if (ids.empty()) return;
-      std::shuffle(ids.begin(), ids.end(), *QRandomGenerator::global());
-      app_.controller.play_tracks(ids);
-    });
+    auto tracks = [this, id] { return playlist_track_ids(*id); };
+    connect(menu.addAction(tr("Play")), &QAction::triggered, this, [this, id] { play_playlist(*id, false); });
+    connect(menu.addAction(tr("Shuffle")), &QAction::triggered, this, [this, id] { play_playlist(*id, true); });
     connect(menu.addAction(tr("Add to Queue")), &QAction::triggered, this, [this, tracks] {
       app_.controller.enqueue(tracks());
     });
@@ -881,7 +984,7 @@ void MainWindow::show_playlist_menu(std::optional<PlaylistId> id, const QPoint& 
 }
 
 void MainWindow::move_playlist_rows(std::vector<int> rows, int before) {
-  const auto pid = nav_->current_playlist();
+  const auto pid = current_playlist();
   if (!pid || !playlist_manual_) return;
   db::PlaylistRepo repo(app_.db);
   auto pl = repo.get(*pid);
@@ -912,7 +1015,7 @@ void MainWindow::move_playlist_rows(std::vector<int> rows, int before) {
 }
 
 void MainWindow::remove_playlist_rows(const std::vector<int>& rows) {
-  const auto pid = nav_->current_playlist();
+  const auto pid = current_playlist();
   if (!pid || !playlist_manual_ || rows.empty()) return;
   db::PlaylistRepo repo(app_.db);
   auto pl = repo.get(*pid);
@@ -932,8 +1035,7 @@ void MainWindow::remove_playlist_rows(const std::vector<int>& rows) {
 void MainWindow::export_m3u(PlaylistId id) {
   auto pl = db::PlaylistRepo(app_.db).get(id);
   if (!pl || !*pl) return;
-  nav_->select_playlist(id);
-  reload_tracks();
+  const auto ids = playlist_track_ids(id);
   const QString file = QFileDialog::getSaveFileName(this, tr("Export Playlist"), qs((*pl)->name) + ".m3u8",
                                                     tr("M3U playlists (*.m3u8 *.m3u)"));
   if (file.isEmpty()) return;
@@ -945,7 +1047,7 @@ void MainWindow::export_m3u(PlaylistId id) {
   QTextStream ts(&out);
   ts << "#EXTM3U\n";
   db::TrackRepo tracks(app_.db);
-  for (TrackId tid : model_.ids()) {
+  for (TrackId tid : ids) {
     auto t = tracks.get(tid);
     if (!t || !*t) continue;
     const auto& tr_ = **t;
@@ -984,7 +1086,7 @@ void MainWindow::import_m3u() {
   if (!id) return;
   (void)repo.append_items(*id, ids);
   reload_playlists();
-  nav_->select_playlist(*id);
+  open_playlist(*id);
   if (missing)
     statusBar()->showMessage(tr("Imported %1 songs; %2 were not found in your library").arg(ids.size()).arg(missing), 8000);
 }
@@ -997,6 +1099,8 @@ void MainWindow::restore_settings() {
   if (auto s = settings_.value("window/splitter").toByteArray(); !s.isEmpty()) main_split_->restoreState(s);
   if (auto h = settings_.value("table/header").toByteArray(); !h.isEmpty()) {
     table_->horizontalHeader()->restoreState(h);
+    // Saved before the heart joined the stars: make room for it.
+    if (table_->columnWidth(TrackTableModel::Rating) < kRatingWidth) table_->setColumnWidth(TrackTableModel::Rating, kRatingWidth);
     // restoreState also restores the sort indicator; make our sort state agree with it.
     if (auto f = TrackTableModel::sort_field(table_->horizontalHeader()->sortIndicatorSection())) {
       sort_field_ = *f;
@@ -1016,6 +1120,7 @@ void MainWindow::restore_settings() {
     p.compact_covers = settings_.value("view/compact_covers", false).toBool();
     p.cover_titles = settings_.value("view/cover_titles", true).toBool();
     p.library_shortcuts = settings_.value("view/library_shortcuts", true).toBool();
+    p.sidebar_playlists = settings_.value("view/sidebar_playlists", false).toBool();
     const QString stage = settings_.value("view/stage_layout").toString();
     p.stage_layout = stage == "album"   ? Personalization::StageLayout::CoverAndLyrics
                      : stage == "cover" ? Personalization::StageLayout::CoverOnly
@@ -1029,7 +1134,7 @@ void MainWindow::restore_settings() {
   filter_->hide();  // no longer part of the layout; it only feeds filters, so it must never draw
   {
     const QString mode = settings_.value("view/mode", "tracks").toString();
-    view_selector_->set_mode(mode == "album_tracks" ? ViewMode::AlbumTracks : mode == "covers" ? ViewMode::Covers : mode == "genres" ? ViewMode::Genres : mode == "now_playing" ? ViewMode::NowPlaying : ViewMode::Tracks);
+    view_selector_->set_mode(mode == "album_tracks" ? ViewMode::AlbumTracks : mode == "covers" ? ViewMode::Covers : mode == "genres" ? ViewMode::Genres : mode == "playlists" ? ViewMode::Playlists : mode == "now_playing" ? ViewMode::NowPlaying : ViewMode::Tracks);
   }
   main_split_->widget(2)->setVisible(side_action_->isChecked());
 }
@@ -1067,7 +1172,8 @@ void MainWindow::equalizer_dialog() {
     equalizer_->activateWindow();
     return;
   }
-  equalizer_ = new EqualizerDialog(equalizer_settings(), this);
+  equalizer_ = new EqualizerDialog(equalizer_settings(),
+                                   [this](std::span<float> out) { return app_.engine.recent_samples(out); }, this);
   equalizer_->setAttribute(Qt::WA_DeleteOnClose);
   connect(equalizer_, &EqualizerDialog::changed, this, [this](const EqualizerSettings& eq) {
     settings_.setValue("eq/enabled", eq.enabled);
@@ -1096,6 +1202,7 @@ void MainWindow::save_settings() {
     settings_.setValue("view/compact_covers", p.compact_covers);
     settings_.setValue("view/cover_titles", p.cover_titles);
     settings_.setValue("view/library_shortcuts", p.library_shortcuts);
+    settings_.setValue("view/sidebar_playlists", p.sidebar_playlists);
     settings_.setValue("view/stage_layout", p.stage_layout == Personalization::StageLayout::CoverAndLyrics ? "album"
                                             : p.stage_layout == Personalization::StageLayout::CoverOnly    ? "cover"
                                                                                                            : "lyrics");
@@ -1106,6 +1213,7 @@ void MainWindow::save_settings() {
                                   : view_selector_->mode() == ViewMode::Covers    ? "covers"
                                   : view_selector_->mode() == ViewMode::Genres    ? "genres"
                                   : view_selector_->mode() == ViewMode::NowPlaying ? "now_playing"
+                                  : view_selector_->mode() == ViewMode::Playlists ? "playlists"
                                                                                   : "tracks");
   settings_.sync();
 }
@@ -1195,8 +1303,16 @@ void MainWindow::set_view_mode(ViewMode mode) {
       views_->setCurrentWidget(now_playing_stage_);
       now_playing_view_action_->setChecked(true);
       break;
+    case ViewMode::Playlists:
+      views_->setCurrentWidget(open_playlist_ ? static_cast<QWidget*>(table_) : playlists_view_);
+      playlists_view_action_->setChecked(true);
+      break;
   }
+  playlist_head_->setVisible(mode == ViewMode::Playlists && open_playlist_);
+  if (mode != ViewMode::Playlists && nav_->current_playlist()) nav_->select(NavSource::AllMusic);
+  if (mode == ViewMode::Playlists && open_playlist_) nav_->select_playlist(*open_playlist_, /*notify=*/false);
   if (mode != ViewMode::NowPlaying) last_browse_mode_ = mode;
+  if (mode != ViewMode::NowPlaying && mode != ViewMode::Playlists) last_library_mode_ = mode;
   reload_tracks();
 }
 
@@ -1391,7 +1507,18 @@ void MainWindow::reload_tracks() {
   auto filter = current_filter();
   playlist_rows_.clear();
   model_.set_reorderable(false);
-  if (const auto pid = nav_->current_playlist()) {
+  if (view_selector_->mode() == ViewMode::Playlists && !open_playlist_) {
+    model_.set_ids({});
+    reload_playlist_tiles();
+    const QString count = playlists_.size() == 1 ? tr("1 playlist") : tr("%1 playlists").arg(playlists_.size());
+    if (!library_.scanning()) status_label_->setText(count);
+    update_empty_hint();
+    return;
+  }
+  if (const auto pid = current_playlist()) {
+    // A playlist shows its own songs: only the search box narrows it, not the sidebar or filters.
+    filter = db::TrackFilter{};
+    filter.search = stdstr(search_->text());
     auto pl = db::PlaylistRepo(app_.db).get(*pid);
     std::vector<TrackId> items;
     playlist_manual_ = pl && *pl && (*pl)->kind == PlaylistKind::Manual;
@@ -1428,6 +1555,16 @@ void MainWindow::reload_tracks() {
     if (total_min > 0) status += total_min >= 60 ? tr(" · %1 h %2 min").arg(total_min / 60).arg(total_min % 60)
                                                  : tr(" · %1 min").arg(total_min);
     if (!library_.scanning()) status_label_->setText(status);
+    if (pl && *pl) {
+      QString meta = count_text(items.size());
+      if (total_min > 0 && filter.search.empty())
+        meta += total_min >= 60 ? tr(" · %1 h %2 min").arg(total_min / 60).arg(total_min % 60) : tr(" · %1 min").arg(total_min);
+      if (!playlist_manual_) meta += tr(" · smart playlist");
+      playlist_head_->set_playlist(qs((*pl)->name), meta);
+    } else {
+      close_playlist();  // deleted meanwhile
+      return;
+    }
     update_empty_hint();
     return;
   }
@@ -1462,23 +1599,25 @@ void MainWindow::reload_tracks() {
 }
 
 void MainWindow::update_empty_hint() {
-  const bool empty = model_.ids().empty() && view_selector_->mode() != ViewMode::NowPlaying;
+  // The playlists overview has its own heading and New Playlist button, so no overlay there.
+  const bool overview = view_selector_->mode() == ViewMode::Playlists && !open_playlist_;
+  const bool empty = !overview && model_.ids().empty() && view_selector_->mode() != ViewMode::NowPlaying;
   if (empty) {
     bool has_folders = false;
     if (auto f = db::FolderRepo(app_.db).list()) has_folders = !f->empty();
     const bool searching = !search_->text().isEmpty();
     empty_title_->setText(!has_folders ? tr("Welcome to BeatHive")
                           : searching  ? tr("No matches")
-                          : nav_->current_playlist() ? tr("This playlist is empty")
+                          : current_playlist() ? tr("This playlist is empty")
                           : library_.scanning() ? tr("Scanning your music…")
                                                 : tr("Nothing here yet"));
     empty_hint_->setText(!has_folders ? tr("Add the folder where your music lives and BeatHive will scan it.\n"
                                            "You can change folders any time under File ▸ Library Folders…")
                          : searching  ? tr("No tracks match your search.")
-                         : nav_->current_playlist() ? tr("Drag songs here from your library, or right-click songs ▸ Add to Playlist.")
+                         : current_playlist() ? tr("Drag songs here from your library, or right-click songs ▸ Add to Playlist.")
                          : library_.scanning() ? tr("Tracks will appear here as they are found.")
                                                : tr("No tracks to show here."));
-    empty_add_->setVisible(!has_folders);
+    empty_add_->setVisible(!has_folders && !current_playlist());
     empty_state_->setGeometry(empty_state_->parentWidget()->rect());
     empty_state_->raise();
   }
@@ -1526,8 +1665,13 @@ void MainWindow::show_track_menu(const QPoint& pos) {
   auto* next = menu.addAction(tr("Play Next"));
   auto* queue = menu.addAction(tr("Add to Queue"));
   add_playlist_menu(menu, ids);
+  const bool all_loved = std::all_of(ids.begin(), ids.end(), [this](TrackId id) {
+    const Track* t = cache_.get(id);
+    return t && t->lib.loved;
+  });
+  auto* love = menu.addAction(all_loved ? tr("Remove Heart") : tr("Heart"));
   QAction* remove_from_playlist = nullptr;
-  if (nav_->current_playlist() && playlist_manual_) remove_from_playlist = menu.addAction(tr("Remove from Playlist"));
+  if (current_playlist() && playlist_manual_) remove_from_playlist = menu.addAction(tr("Remove from Playlist"));
   menu.addSeparator();
   auto* edit = menu.addAction(tr("Edit song metadata…"));
   auto* fix_feat = menu.addAction(tr("Fix Featured Artists…"));
@@ -1545,6 +1689,7 @@ void MainWindow::show_track_menu(const QPoint& pos) {
   auto* picked = menu.exec(table_->viewport()->mapToGlobal(pos));
   if (!picked) return;
   if (picked == remove_from_playlist) return remove_playlist_rows(selected_rows());
+  if (picked == love) return set_loved(ids, !all_loved);
   if (picked == song_cover) return choose_cover(ids[0], false);
   if (picked == album_cover) return choose_cover(ids[0], true);
   handle_lyrics_action(picked, lyrics, ids);
@@ -1886,6 +2031,7 @@ void MainWindow::sync_playback() {
   transport_->set_state(state);
   transport_->set_shuffle(snap.shuffle);
   transport_->set_repeat(snap.repeat);
+  transport_->set_loved(t != nullptr, t && t->lib.loved);
   if (t) {
     const QString title = t->tags.title.empty() ? from_path(t->file.path.stem()) : qs(t->tags.title);
     transport_->set_title(title, qs(t->tags.artist_display()));

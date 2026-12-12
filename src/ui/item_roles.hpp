@@ -9,6 +9,7 @@ enum ItemRole {
   KindRole = Qt::UserRole + 11,     // CellKind
   RatingRole = Qt::UserRole + 12,   // int 0..5
   SubtitleRole = Qt::UserRole + 13, // QString: a dimmer second line under a Primary cell
+  LovedRole = Qt::UserRole + 14,    // bool: hearted (drawn in the Rating cell)
 };
 
 // How TrackDelegate draws a cell.

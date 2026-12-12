@@ -31,11 +31,13 @@
 #include "ui/now_playing_panel.hpp"
 #include "ui/now_playing_stage.hpp"
 #include "ui/personalize_dialog.hpp"
+#include "ui/playlists_view.hpp"
 #include "ui/playback_bridge.hpp"
 #include "ui/queue_model.hpp"
 #include "ui/tile_grid.hpp"
 #include "ui/track_table_model.hpp"
 #include "ui/transport_bar.hpp"
+#include "ui/updater.hpp"
 #include "ui/view_selector.hpp"
 
 class QDialog;
@@ -97,8 +99,18 @@ class MainWindow : public QMainWindow {
   // Previews and applies fix_featured_artists() to `ids` (empty = the whole library).
   void fix_featured_artists_dialog(std::vector<TrackId> ids);
   void lastfm_settings_dialog();
+  void set_loved(const std::vector<TrackId>& ids, bool loved);
+  void set_rating(TrackId id, int stars);
+  void install_update();  // saves, and mirrors to Last.fm
   // Playlists.
   void reload_playlists();
+  void reload_playlist_tiles();
+  // The playlist shown in the track list: the one open in the Playlists tab, while that tab is up.
+  std::optional<PlaylistId> current_playlist() const;
+  std::vector<TrackId> playlist_track_ids(PlaylistId id);
+  void open_playlist(PlaylistId id);
+  void close_playlist();
+  void play_playlist(PlaylistId id, bool shuffle);
   std::optional<PlaylistId> new_playlist_dialog(const std::vector<TrackId>& tracks = {});
   void add_to_playlist(PlaylistId id, const std::vector<TrackId>& tracks);
   void add_playlist_menu(QMenu& menu, const std::vector<TrackId>& tracks);
@@ -127,6 +139,8 @@ class MainWindow : public QMainWindow {
   LibraryService library_;
   LastFmScrobbler lastfm_;
   LyricsService lyrics_;
+  Updater updater_;
+  QPushButton* update_button_ = nullptr;
 #ifdef BH_HAS_MPRIS
   std::unique_ptr<MprisBridge> mpris_;
 #endif
@@ -177,6 +191,12 @@ class MainWindow : public QMainWindow {
   // The open playlist: its kind, and for each visible row its index in the playlist (rows can be
   // a filtered subset while searching).
   bool playlist_manual_ = false;
+  std::optional<PlaylistId> open_playlist_;
+  std::vector<Playlist> playlists_;
+  PlaylistsView* playlists_view_;
+  PlaylistHead* playlist_head_;
+  QAction* playlists_view_action_;
+  ViewMode last_library_mode_ = ViewMode::Tracks;
   std::vector<std::size_t> playlist_rows_;
 };
 

@@ -20,6 +20,7 @@ ViewSelector::ViewSelector(QWidget* parent) : QWidget(parent) {
       {ViewMode::AlbumTracks, tr("Album && Tracks")},
       {ViewMode::Covers, tr("Album Covers")},
       {ViewMode::Genres, tr("Genres")},
+      {ViewMode::Playlists, tr("Playlists")},
       {ViewMode::NowPlaying, tr("Now Playing")},
   };
   for (auto& [mode, label] : views) {

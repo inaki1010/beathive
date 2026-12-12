@@ -11,7 +11,7 @@ namespace bh::ui {
 enum class Glyph {
   Play, Pause, Stop, Prev, Next, Shuffle, Repeat, RepeatOne,
   Volume, VolumeMute, Search, Close, Note, Clock, PlusCircle, Queue, Columns,
-  Equalizer, Star, StarOutline, Hex, SortUp, SortDown, Back,
+  Equalizer, Star, StarOutline, Hex, SortUp, SortDown, Back, Heart, HeartOutline,
 };
 
 // `level` only matters for Volume: 0 = no waves .. 2 = two waves.
@@ -32,6 +32,8 @@ class IconButton : public QAbstractButton {
   // For buttons drawn over dark imagery (the now playing stage) whatever the theme:
   // white glyphs, and a white disc with a dark glyph for the Round look.
   void set_on_dark(bool on);
+  // Ink while checked (default: the theme accent).
+  void set_checked_color(const QColor& c) { checked_color_ = c; update(); }
   QSize sizeHint() const override { return {box_, box_}; }
 
  protected:
@@ -43,6 +45,7 @@ class IconButton : public QAbstractButton {
   int box_, glyph_px_;
   Look look_ = Look::Plain;
   bool on_dark_ = false;
+  QColor checked_color_;
 };
 
 }  // namespace bh::ui

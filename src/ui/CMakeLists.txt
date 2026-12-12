@@ -13,9 +13,11 @@ add_library(bh_ui STATIC
   filter_browser.cpp
   genres_view.cpp
   personalize_dialog.cpp
+  playlists_view.cpp
   glyphs.cpp
   library_dialog.cpp
   library_service.cpp
+  lastfm_dialog.cpp
   lastfm_scrobbler.cpp
   lyrics_service.cpp
   main_window.cpp
@@ -31,6 +33,7 @@ add_library(bh_ui STATIC
   track_delegate.cpp
   track_table_model.cpp
   transport_bar.cpp
+  updater.cpp
   view_selector.cpp
 )
 if(UNIX AND NOT APPLE)
@@ -61,3 +64,11 @@ if(NOT BH_LASTFM_API_KEY OR NOT BH_LASTFM_API_SECRET)
 endif()
 set_property(SOURCE lastfm_scrobbler.cpp APPEND PROPERTY COMPILE_DEFINITIONS
   "BH_LASTFM_API_KEY=\"${BH_LASTFM_API_KEY}\"" "BH_LASTFM_API_SECRET=\"${BH_LASTFM_API_SECRET}\"")
+
+# The release version ("0.1.27"), for the About box and the updater. CI tags set GITHUB_REF_NAME
+# ("v0.1.27"); local builds leave it empty and never update themselves.
+set(BH_APP_VERSION "" CACHE STRING "BeatHive release version (empty for development builds)")
+if(NOT BH_APP_VERSION AND "$ENV{GITHUB_REF_NAME}" MATCHES "^v([0-9]+\\.[0-9]+\\.[0-9]+)$")
+  set(BH_APP_VERSION "${CMAKE_MATCH_1}")
+endif()
+set_property(SOURCE updater.cpp APPEND PROPERTY COMPILE_DEFINITIONS "BH_APP_VERSION=\"${BH_APP_VERSION}\"")

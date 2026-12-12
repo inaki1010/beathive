@@ -1,4 +1,5 @@
 #include "ui/album_tracks_view.hpp"
+#include "ui/track_delegate.hpp"
 
 #include <QContextMenuEvent>
 #include <QKeyEvent>
@@ -95,6 +96,19 @@ QRect AlbumTracksView::play_rect(const Block& b) const {
 }
 int AlbumTracksView::rows_top(const Block& b) const { return b.top + kPad + kHeader; }
 
+namespace {
+constexpr int kDurationW = 64;
+}
+
+QRect AlbumTracksView::row_rect(const Block& b, int row) const {
+  const int rows_x = kPad + kCover + kTextGap - 8;
+  return QRect(rows_x, rows_top(b) + row * kRow, viewport()->width() - rows_x - kPad + 4, kRow);
+}
+
+QRect AlbumTracksView::rating_rect(const QRect& row) {
+  return QRect(row.right() - kDurationW - 8 - TrackDelegate::kRatingWidth, row.top(), TrackDelegate::kRatingWidth, kRow);
+}
+
 AlbumTracksView::HitResult AlbumTracksView::hit_test(const QPoint& pos) {
   const QPoint p(pos.x(), pos.y() + verticalScrollBar()->value());
   const int i = block_at_content_y(p.y());
@@ -182,9 +196,8 @@ void AlbumTracksView::paint_block(QPainter& p, int index) {
   }
 
   // Track rows.
-  const int rows_x = text_x - 8;
   for (int r = 0; r < static_cast<int>(rows.size()); ++r) {
-    const QRect row(rows_x, rows_top(b) + r * kRow, w - rows_x - kPad + 4, kRow);
+    const QRect row = row_rect(b, r);
     const bool selected = sel_ == Pos{index, r} || sel_ == Pos{index, -1};
     const bool hot = hover_ == Pos{index, r} && !hover_play_;
     const Track* trk = rows[static_cast<std::size_t>(r)];
@@ -204,13 +217,15 @@ void AlbumTracksView::paint_block(QPainter& p, int index) {
       p.drawText(num_rect, Qt::AlignRight | Qt::AlignVCenter, number);
     }
     const QString dur = qs(text::format_duration(trk->audio.duration));
-    const int dur_w = 64;
+    const int dur_w = kDurationW;
+    TrackDelegate::paint_rating(p, rating_rect(row), trk->lib.rating.stars, trk->lib.loved, selected || hot);
     QFont f = font();
     if (playing) f.setBold(true);
     p.setFont(f);
     p.setPen(playing ? t.accent : t.text);
     const QString name = trk->tags.title.empty() ? from_path(trk->file.path.stem()) : qs(trk->tags.title);
-    const QRect name_rect(row.left() + kNumberW + 14, row.top(), row.width() - kNumberW - 14 - dur_w - 14, kRow);
+    const QRect name_rect(row.left() + kNumberW + 14, row.top(),
+                          row.width() - kNumberW - 14 - dur_w - 14 - TrackDelegate::kRatingWidth, kRow);
     p.drawText(name_rect, Qt::AlignLeft | Qt::AlignVCenter, QFontMetrics(f).elidedText(name, Qt::ElideRight, name_rect.width()));
     p.setFont(font());
     p.setPen(selected ? t.text : t.dim);
@@ -256,6 +271,19 @@ void AlbumTracksView::mousePressEvent(QMouseEvent* e) {
     Block& b = load(h.block);
     return emit play_requested(h.block, 0, std::find(b.ids.begin(), b.ids.end(), playing_) != b.ids.end());
   }
+  if (h.kind == Hit::Track && e->button() == Qt::LeftButton) {
+    Block& b = load(h.block);
+    const QPointF content(e->position().x(), e->position().y() + verticalScrollBar()->value());
+    const int hit = TrackDelegate::rating_hit(rating_rect(row_rect(b, h.row)), content);
+    const TrackId id = h.row < static_cast<int>(b.ids.size()) ? b.ids[static_cast<std::size_t>(h.row)] : TrackId{};
+    if (hit >= 0 && id) {
+      const Track* t = tracks_.get(id);
+      if (hit == 0) emit loved_requested(id, !(t && t->lib.loved));
+      else emit rating_requested(id, t && t->lib.rating.stars == hit ? 0 : hit);
+      viewport()->update();
+      return;
+    }
+  }
   if (h.kind == Hit::Cover) select({h.block, -1});
   else if (h.kind == Hit::Track) select({h.block, h.row});
 }
@@ -263,6 +291,10 @@ void AlbumTracksView::mousePressEvent(QMouseEvent* e) {
 void AlbumTracksView::mouseDoubleClickEvent(QMouseEvent* e) {
   if (e->button() != Qt::LeftButton) return;
   const HitResult h = hit_test(e->position().toPoint());
+  if (h.kind == Hit::Track) {  // quick clicks on the stars are ratings, not "play"
+    const QPointF content(e->position().x(), e->position().y() + verticalScrollBar()->value());
+    if (TrackDelegate::rating_hit(rating_rect(row_rect(load(h.block), h.row)), content) >= 0) return;
+  }
   if (h.kind == Hit::Track) emit play_requested(h.block, h.row, false);
   else if (h.kind == Hit::Cover) emit play_requested(h.block, 0, false);
 }

@@ -8,7 +8,7 @@ namespace {
 
 // Append-only: never edit a shipped migration, add a new one.
 // Lists (artists, genres, ...) are stored joined with U+001F (unit separator).
-constexpr std::array<std::string_view, 4> kMigrations = {R"sql(
+constexpr std::array<std::string_view, 5> kMigrations = {R"sql(
 CREATE TABLE folder (
   id         INTEGER PRIMARY KEY,
   path       TEXT NOT NULL UNIQUE,
@@ -145,6 +145,9 @@ CREATE TABLE album_cover_image (
   art_id           INTEGER NOT NULL REFERENCES art(id) ON DELETE CASCADE,
   PRIMARY KEY (album_artist_key, album, art_id)
 );
+)sql", R"sql(
+-- Loved ("hearted") songs, mirrored to Last.fm when connected.
+ALTER TABLE track ADD COLUMN loved INTEGER NOT NULL DEFAULT 0;
 )sql"};
 
 }  // namespace

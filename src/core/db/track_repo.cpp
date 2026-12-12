@@ -103,7 +103,8 @@ constexpr const char* kSelect =
     // 33: the cover shown: the song's chosen cover, else its album's, else the scanned one
     "COALESCE((SELECT c.art_id FROM track_cover c WHERE c.track_id = track.id), "
     "(SELECT a.art_id FROM album_cover a WHERE a.album_artist_key = track.album_artist_key AND a.album = track.album), "
-    "art_id) FROM track ";
+    "art_id), "
+    "loved FROM track ";                                                                    // 34
 
 Track read_track(const Statement& s) {
   Track t;
@@ -138,6 +139,7 @@ Track read_track(const Statement& s) {
   if (!s.is_null(31)) t.lib.last_played = Timestamp{std::chrono::seconds{s.i64(31)}};
   t.lib.date_added = Timestamp{std::chrono::seconds{s.i64(32)}};
   t.art = ArtId{s.is_null(33) ? 0 : s.i64(33)};
+  t.lib.loved = s.i64(34) != 0;
   return t;
 }
 
@@ -249,6 +251,13 @@ Result<void> TrackRepo::set_rating(TrackId id, Rating r) {
   auto st = db_.prepare("UPDATE track SET rating = ? WHERE id = ?");
   BH_TRY(st);
   st->bind(1, static_cast<int>(r.stars)).bind(2, id.value);
+  return st->run();
+}
+
+Result<void> TrackRepo::set_loved(TrackId id, bool loved) {
+  auto st = db_.prepare("UPDATE track SET loved = ? WHERE id = ?");
+  BH_TRY(st);
+  st->bind(1, loved ? 1 : 0).bind(2, id.value);
   return st->run();
 }
 

@@ -134,6 +134,10 @@ QVariant TrackTableModel::data(const QModelIndex& index, int role) const {
   }
   if (role == PlayingRole) return playing;
   if (role == KindRole) return static_cast<int>(kind_of(col));
+  if (role == LovedRole) {
+    const Track* r = loaded(row, id);
+    return r && r->lib.loved;
+  }
   if (role == RatingRole) {
     const Track* r = loaded(row, id);
     return r ? r->lib.rating.stars : 0;

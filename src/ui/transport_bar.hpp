@@ -28,6 +28,8 @@ class TransportBar : public QWidget {
   void set_cover(const QPixmap& pm) { cover_->set_pixmap(pm); }
   int cover_side() const { return cover_->width(); }
   void set_queue_checked(bool on);
+  // The heart beside the title: hidden while nothing plays.
+  void set_loved(bool visible, bool loved);
 
  signals:
   void previousClicked();
@@ -39,11 +41,12 @@ class TransportBar : public QWidget {
   void shuffleToggled(bool on);
   void repeatChanged(bh::RepeatMode mode);
   void queueToggled(bool on);
+  void lovedToggled(bool loved);
 
  private:
   void update_volume_glyph();
 
-  IconButton *prev_, *play_, *stop_, *next_, *shuffle_, *repeat_, *mute_, *queue_;
+  IconButton *prev_, *play_, *stop_, *next_, *shuffle_, *repeat_, *mute_, *queue_, *heart_;
   SeekSlider *seek_, *volume_;
   QLabel *elapsed_, *remaining_;
   ElidedLabel *line1_, *line2_;

@@ -37,6 +37,8 @@ class LastFmScrobbler : public QObject {
 
   void send_now_playing(const Track& track);
   void scrobble(const Track& track, qint64 timestamp);
+  // Hearts (or un-hearts) the track on Last.fm. Does nothing unless an account is connected.
+  void love(const Track& track, bool loved);
 
  signals:
   void authorization_url_ready(QUrl url);

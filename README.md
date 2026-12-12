@@ -11,29 +11,30 @@ Status: early development (v0.1.x). [SPEC.md](SPEC.md) has the roadmap.
 ### Library
 - Add folders under **File ▸ Library Folders…** (Ctrl+O). Scanning is multi-threaded and incremental; F5 rescans.
 - Reads tags from MP3, FLAC, Ogg Vorbis, Opus, M4A and more (TagLib).
-- Play counts, star ratings (click the Rating column), Recently Added and Recently Played.
+- Play counts, star ratings and hearts (click them in any track list), Recently Added and Recently Played. Hearts are sent to Last.fm as loved tracks when connected.
 
 ### Views
-Switch with Ctrl+1 to Ctrl+5:
+Switch with Ctrl+1 to Ctrl+6:
 
 1. **Tracks**: sortable, reorderable columns, including Time.
 2. **Album & Tracks**: albums with their track lists.
 3. **Album Covers**: cover grid. Optional compact mode (hairline gaps, covers fill the width) and titles under covers (shown on hover when off).
 4. **Genres**: a tile per genre, made from its biggest albums. Opens a genre page with Play, Shuffle and its albums.
-5. **Now Playing**: see below.
+5. **Playlists**: your playlists as tiles. Open one to see and edit its songs.
+6. **Now Playing**: see below.
 
 An artist sidebar (F8) and filter browser (F7) narrow any view. Ctrl+F searches the whole library.
 
 ### Playlists
-- Create one with **New Playlist…** in the sidebar, or right-click songs ▸ **Add to Playlist ▸ New Playlist…**.
-- Add songs by dragging them onto a playlist in the sidebar, or with right-click ▸ **Add to Playlist**.
+- The **Playlists** tab lists them. Create one with **New Playlist** there, or right-click songs ▸ **Add to Playlist ▸ New Playlist…**.
+- Add songs with right-click ▸ **Add to Playlist**, or drag them onto a playlist in the sidebar (turn the sidebar list on in **Personalize**).
 - Drag rows to reorder them. Delete (or right-click ▸ **Remove from Playlist**) removes songs from the playlist, not from your library.
-- Right-click a playlist to play, shuffle, rename, delete or export it as M3U. **Import M3U…** is on the same menu.
+- Right-click a playlist (or **More…** on its page) to play, shuffle, rename, delete or export it as M3U. **Import M3U…** is on the Playlists tab.
 
 ### Playback
 - Gapless, FFmpeg decoding, miniaudio output.
 - Queue with shuffle, repeat and Play Next.
-- 10-band equalizer with presets and pre-amp (**Playback ▸ Equalizer…**, Ctrl+E). Changes are heard immediately.
+- 10-band equalizer (**Playback ▸ Equalizer…**, Ctrl+E): drag points on a curve drawn over the live spectrum of what's playing. Presets and pre-amp; changes are heard immediately.
 - Optional ReplayGain (**Playback ▸ ReplayGain**): Off, Track or Album, using the files' ReplayGain tags, with clipping prevention. Off by default.
 - Linux media keys and desktop controls via MPRIS.
 - Optional Last.fm scrobbling.
@@ -58,12 +59,12 @@ An artist sidebar (F8) and filter browser (F7) narrow any view. Ctrl+F searches 
 - **Tools ▸ Fix Featured Artists…** turns `Artist ft. Guest` into separate artist entries and sets the album artist to the main artist, so guests stop appearing as their own artists and albums stay together. Every change is previewed before it is written.
 
 ### Personalize
-**View ▸ Personalize…** (Ctrl+,): dark/light theme, accent colour (presets or any custom colour), cover size, compact grid, titles under covers, Library shortcuts in the sidebar, and Now Playing layout and fullscreen controls. Changes apply live.
+**View ▸ Personalize…** (Ctrl+,): dark/light theme, accent colour (presets or any custom colour), cover size, compact grid, titles under covers, Library shortcuts and playlists in the sidebar, and Now Playing layout and fullscreen controls. Changes apply live.
 
 ![BeatHive, light theme, Album & Tracks view](docs/screenshot-albums-light.png)
 
 ### Not yet
-Playlists UI, equalizer, ReplayGain, live folder watching.
+Live folder watching.
 
 ## Install
 
@@ -75,6 +76,8 @@ Prebuilt packages are on the [Releases](../../releases) page:
   ```
   Installs dependencies and adds BeatHive to the app menu.
 - **Windows**: `beathive-<version>-windows-x64.zip`. Unzip and run `beathive.exe`.
+
+Installed packages update themselves: BeatHive checks for a new release at startup and every few hours, downloads it in the background, and offers **Restart to update** in the status bar. On Arch Linux installing it asks for your password. Turn it off, or check by hand, under **Help**.
 
 Pushing a `v*` tag builds and publishes both through GitHub Actions.
 
@@ -95,7 +98,7 @@ To build with Last.fm support, pass your own API account when configuring: `-DBH
 
 ## Last.fm scrobbling
 
-Open **Tools ▸ Last.fm…**, click **Connect Last.fm account…** and approve BeatHive in your browser. The window updates as soon as you approve, and scrobbling turns on. You can turn it off or disconnect there at any time.
+Open **Tools ▸ Last.fm…**, click **Connect Last.fm account** and approve BeatHive in your browser. The window updates as soon as you approve, and scrobbling turns on. You can turn it off or disconnect there at any time. Hearting a song (in a track list, or the heart beside the title in the player bar) loves it on Last.fm.
 
 A track is scrobbled after half its length or four minutes, whichever comes first. Tracks under 30 seconds are skipped.
 
@@ -107,7 +110,7 @@ A track is scrobbled after half its length or four minutes, whichever comes firs
 | Ctrl+. | Stop |
 | Ctrl+→ / Ctrl+← | Next / previous |
 | Ctrl+↑ / Ctrl+↓ | Volume up / down |
-| Ctrl+1 … Ctrl+5 | Tracks, Album & Tracks, Album Covers, Genres, Now Playing |
+| Ctrl+1 … Ctrl+6 | Tracks, Album & Tracks, Album Covers, Genres, Playlists, Now Playing |
 | Ctrl+F | Search |
 | Ctrl+O | Library folders |
 | Ctrl+E | Equalizer |

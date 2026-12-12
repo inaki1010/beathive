@@ -183,6 +183,15 @@ void LastFmScrobbler::send_now_playing(const Track& track) {
   post(std::move(p), true, [](QByteArray) {});
 }
 
+void LastFmScrobbler::love(const Track& track, bool loved) {
+  const auto artists = artists_of(track.tags);
+  if (!connected() || artists.isEmpty() || track.tags.title.empty()) return;
+  post({{"method", loved ? "track.love" : "track.unlove"},
+        {"artist", artists.join("; ")},  // the same artist string scrobbles use, so they match
+        {"track", QString::fromUtf8(track.tags.title)}},
+       true, [](QByteArray) {});
+}
+
 void LastFmScrobbler::scrobble(const Track& track, qint64 timestamp) {
   const auto artists = artists_of(track.tags);
   if (!enabled() || !connected() || artists.isEmpty() || track.tags.title.empty() || track.audio.duration <= std::chrono::seconds(30)) return;

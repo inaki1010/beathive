@@ -48,11 +48,13 @@ class TileDetail : public QWidget {
 
  signals:
   void play_requested(int start_row);
+  void rating_requested(TrackId track, int stars);
+  void loved_requested(TrackId track, bool loved);
 
  private:
   QLabel *title_, *meta_;
   IconButton* play_;
-  std::vector<const Track*> tracks_;
+  std::vector<TrackId> ids_;  // not Track pointers: the cache may drop rows while this is open
   bool album_current_ = false;
   QTableWidget* table_;
 };
@@ -88,6 +90,8 @@ class TileGrid : public QAbstractScrollArea {
   void play_requested(int index, int start_row, bool album_current);
   void context_requested(int index, const QPoint& global_pos);
   void activated(int index);  // clicked, when not expandable
+  void rating_requested(TrackId track, int stars);
+  void loved_requested(TrackId track, bool loved);
 
  protected:
   void paintEvent(QPaintEvent*) override;

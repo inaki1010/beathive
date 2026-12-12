@@ -135,15 +135,23 @@ void NavTree::set_playlists(const std::vector<Playlist>& playlists) {
   if (lost) emit selectionChanged();
 }
 
-void NavTree::select_playlist(PlaylistId id) {
+void NavTree::select_playlist(PlaylistId id, bool notify) {
   for (int i = 0; i < playlists_header_->childCount(); ++i) {
     auto* it = playlists_header_->child(i);
-    if (it->data(0, kPlaylistRole).toLongLong() == id.value) {
+    if (it->data(0, kPlaylistRole).toLongLong() != id.value) continue;
+    if (notify) {
       setCurrentItem(it);  // emits selectionChanged through currentItemChanged
-      return;
+    } else {
+      QSignalBlocker block(this);
+      setCurrentItem(it);
+      source_ = NavSource::AllMusic;
+      for (auto* button : source_buttons_) button->setChecked(false);
     }
+    return;
   }
 }
+
+void NavTree::set_playlists_visible(bool visible) { playlists_header_->setHidden(!visible); }
 
 void NavTree::contextMenuEvent(QContextMenuEvent* e) {
   auto* it = itemAt(e->pos());

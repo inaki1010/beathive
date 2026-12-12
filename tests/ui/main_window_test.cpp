@@ -625,3 +625,28 @@ TEST_CASE("ui: equalizer and replay gain settings are saved and restored") {
   a.window = std::make_unique<MainWindow>(*a.services, *a.settings);
   CHECK(a.services->replay_gain.load() == ReplayGainMode::Album);
 }
+
+TEST_CASE("ui: double-clicking another song of the playing album plays that song") {
+  App app;
+  auto* selector = app.window->findChild<ViewSelector*>("view_selector");
+  auto* grid = app.window->findChild<TileGrid*>("album_grid");
+  selector->set_mode(ViewMode::Covers);
+  REQUIRE(wait_until([&] { return grid->count() > 0; }));
+  grid->set_expanded(0);
+  auto* tracks = grid->findChild<QTableWidget*>("album_tracks");
+  REQUIRE(tracks);
+  REQUIRE(tracks->rowCount() >= 3);
+
+  emit tracks->cellDoubleClicked(0, 1);
+  REQUIRE(wait_until([&] { return app.services->controller.now_playing().has_value(); }));
+  const auto first = app.services->controller.now_playing()->track;
+  QTest::qWait(100);
+
+  emit tracks->cellDoubleClicked(2, 1);  // same album: must switch songs, not pause
+  REQUIRE(wait_until([&] {
+    auto now = app.services->controller.now_playing();
+    return now && now->track != first;
+  }));
+  CHECK(app.services->engine.state() == playback::PlayState::Playing);
+  app.services->controller.stop();
+}

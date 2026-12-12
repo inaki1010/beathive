@@ -35,6 +35,7 @@ class TrackRepo {
 
   Result<void> update_tags(TrackId id, const TagData& tags);
   Result<void> set_rating(TrackId id, Rating r);
+  Result<void> set_loved(TrackId id, bool loved);
   Result<void> record_play(TrackId id, Timestamp when);
   Result<void> set_missing(TrackId id, bool missing);
   Result<void> set_art(TrackId id, ArtId art);  // 0 clears it

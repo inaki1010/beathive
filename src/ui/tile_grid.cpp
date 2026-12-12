@@ -62,9 +62,18 @@ TileDetail::TileDetail(QWidget* parent) : QWidget(parent) {
   play_->set_look(IconButton::Look::Round);
   play_->setCursor(Qt::PointingHandCursor);
 
-  table_ = new QTableWidget(0, 3, this);
+  table_ = new QTableWidget(0, 4, this);
   table_->setObjectName("album_tracks");
-  table_->setItemDelegate(new TrackDelegate(table_));
+  auto* delegate = new TrackDelegate(table_);
+  table_->setItemDelegate(delegate);
+  connect(delegate, &TrackDelegate::rating_clicked, this, [this](const QModelIndex& i, int stars) {
+    if (auto* it = table_->item(i.row(), i.column())) it->setData(RatingRole, stars);
+    emit rating_requested(ids_[static_cast<std::size_t>(i.row())], stars);
+  });
+  connect(delegate, &TrackDelegate::loved_clicked, this, [this](const QModelIndex& i, bool loved) {
+    if (auto* it = table_->item(i.row(), i.column())) it->setData(LovedRole, loved);
+    emit loved_requested(ids_[static_cast<std::size_t>(i.row())], loved);
+  });
   table_->setSelectionBehavior(QAbstractItemView::SelectRows);
   table_->setSelectionMode(QAbstractItemView::SingleSelection);
   table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -79,8 +88,10 @@ TileDetail::TileDetail(QWidget* parent) : QWidget(parent) {
   table_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Fixed);
   table_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
   table_->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Fixed);
+  table_->horizontalHeader()->setSectionResizeMode(3, QHeaderView::Fixed);
   table_->setColumnWidth(0, 52);
-  table_->setColumnWidth(2, 76);
+  table_->setColumnWidth(2, TrackDelegate::kRatingWidth);
+  table_->setColumnWidth(3, 76);
   // A scroll area's minimum size hint is taller than one or two rows; left alone, the layout
   // squeezes the header to make room and the first track overlaps the album details.
   table_->setMinimumHeight(kRowHeight);
@@ -116,7 +127,8 @@ int TileDetail::height_for(std::size_t tracks) {
 
 void TileDetail::show_detail(const DetailData& info) {
   const auto& tracks = info.tracks;
-  tracks_ = tracks;
+  ids_.clear();
+  for (const Track* t : tracks) ids_.push_back(t->id);
   title_->setText(info.title);
   meta_->setText(info.meta);
 
@@ -133,13 +145,16 @@ void TileDetail::show_detail(const DetailData& info) {
     put(r, 0, number, CellKind::Numeric, Qt::AlignRight | Qt::AlignVCenter);
     put(r, 1, t.tags.title.empty() ? from_path(t.file.path.stem()) : qs(t.tags.title), CellKind::Primary,
         Qt::AlignLeft | Qt::AlignVCenter);
-    put(r, 2, qs(text::format_duration(t.audio.duration)), CellKind::Numeric, Qt::AlignRight | Qt::AlignVCenter);
+    put(r, 2, QString(), CellKind::Rating, Qt::AlignLeft | Qt::AlignVCenter);
+    table_->item(r, 2)->setData(RatingRole, static_cast<int>(t.lib.rating.stars));
+    table_->item(r, 2)->setData(LovedRole, t.lib.loved);
+    put(r, 3, qs(text::format_duration(t.audio.duration)), CellKind::Numeric, Qt::AlignRight | Qt::AlignVCenter);
   }
   table_->scrollToTop();
 }
 
 void TileDetail::set_playback(TrackId id, playback::PlayState state) {
-  album_current_ = id && std::any_of(tracks_.begin(), tracks_.end(), [id](const Track* t) { return t->id == id; });
+  album_current_ = id && std::find(ids_.begin(), ids_.end(), id) != ids_.end();
   const bool playing = album_current_ && state == playback::PlayState::Playing;
   play_->set_glyph(playing ? Glyph::Pause : Glyph::Play);
   play_->setToolTip(playing ? tr("Pause album") : album_current_ ? tr("Resume album") : tr("Play album"));
@@ -165,8 +180,12 @@ TileGrid::TileGrid(CoverCache& covers, DetailOf detail_of, QWidget* parent)
 
   detail_ = new TileDetail(viewport());
   detail_->hide();
+  connect(detail_, &TileDetail::rating_requested, this, &TileGrid::rating_requested);
+  connect(detail_, &TileDetail::loved_requested, this, &TileGrid::loved_requested);
   connect(detail_, &TileDetail::play_requested, this, [this](int row) {
-    if (expanded_ >= 0) emit play_requested(expanded_, row, detail_->album_current());
+    // row -1 is the album's play button while the album is playing: pause / resume. A track row
+    // always starts that track, even when it belongs to the album that is playing.
+    if (expanded_ >= 0) emit play_requested(expanded_, std::max(row, 0), row < 0);
   });
 }
 

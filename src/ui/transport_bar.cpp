@@ -36,8 +36,20 @@ TransportBar::TransportBar(QWidget* parent) : QWidget(parent) {
   auto* llay = new QHBoxLayout(left);
   llay->setContentsMargins(0, 0, 0, 0);
   llay->setSpacing(12);
+  heart_ = new IconButton(Glyph::HeartOutline, 30, 17, this);
+  heart_->setCheckable(true);
+  heart_->set_checked_color(QColor(0xE5, 0x48, 0x4D));
+  heart_->setToolTip(tr("Heart this song"));
+  heart_->hide();
+  connect(heart_, &QAbstractButton::toggled, this, [this](bool on) {
+    heart_->set_glyph(on ? Glyph::Heart : Glyph::HeartOutline);
+    heart_->setToolTip(on ? tr("Remove heart") : tr("Heart this song"));
+  });
+  connect(heart_, &QAbstractButton::clicked, this, [this](bool on) { emit lovedToggled(on); });
   llay->addWidget(cover_);
-  llay->addLayout(titles, 1);
+  llay->addLayout(titles, 0);  // as wide as the title needs, so the heart sits right after it
+  llay->addWidget(heart_, 0, Qt::AlignVCenter);
+  llay->addStretch(1);
 
   // --- middle: transport and seek
   shuffle_ = new IconButton(Glyph::Shuffle, 32, 19, this);
@@ -212,6 +224,14 @@ void TransportBar::set_queue_checked(bool on) {
 void TransportBar::set_title(const QString& a, const QString& b) {
   line1_->setText(a);
   line2_->setText(b);
+}
+
+void TransportBar::set_loved(bool visible, bool loved) {
+  heart_->setVisible(visible);
+  const QSignalBlocker block(heart_);
+  heart_->setChecked(loved);
+  heart_->set_glyph(loved ? Glyph::Heart : Glyph::HeartOutline);
+  heart_->setToolTip(loved ? tr("Remove heart") : tr("Heart this song"));
 }
 
 }  // namespace bh::ui

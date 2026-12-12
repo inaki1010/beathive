@@ -61,6 +61,7 @@ struct TagData {
 // Fields only the library knows about (not written to files).
 struct LibraryData {
   Rating rating;
+  bool loved = false;
   int play_count = 0;
   std::optional<Timestamp> last_played;
   Timestamp date_added{};

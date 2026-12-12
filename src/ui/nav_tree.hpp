@@ -23,7 +23,9 @@ class NavTree : public QTreeWidget {
   std::optional<std::string> current_artist() const;
   // A playlist picked in the list; the source is then AllMusic.
   std::optional<PlaylistId> current_playlist() const;
-  void select_playlist(PlaylistId id);
+  // With notify = false the playlist is only highlighted: no selectionChanged.
+  void select_playlist(PlaylistId id, bool notify = true);
+  void set_playlists_visible(bool visible);
   // Replaces the playlist list, keeping the selected playlist if it is still there.
   void set_playlists(const std::vector<Playlist>& playlists);
   NavSource current_source() const;

@@ -16,9 +16,17 @@ class TrackDelegate : public QStyledItemDelegate {
 
   // The rectangle of star `i` (0-based) inside a cell.
   static QRectF star_rect(const QRect& cell, int i);
+  static QRectF heart_rect(const QRect& cell);
+  static const QColor& heart_color();
+  static constexpr int kRatingWidth = 104;  // room for the heart and five stars
+  // Paints the heart and stars into `cell`; empty outlines only when `show_empty` (hover/selection).
+  static void paint_rating(QPainter& p, const QRect& cell, int stars, bool loved, bool show_empty);
+  // What a click at `pos` in `cell` hits: 0 = the heart, 1..5 = that star, -1 = neither.
+  static int rating_hit(const QRect& cell, const QPointF& pos);
 
  signals:
   void rating_clicked(const QModelIndex& index, int stars);
+  void loved_clicked(const QModelIndex& index, bool loved);
 };
 
 // A flat, themed header with small-caps labels and a sort chevron.

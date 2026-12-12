@@ -11,7 +11,7 @@ NowPlayingPanel::NowPlayingPanel(CoverCache& covers, QWidget* parent) : QWidget(
   setObjectName("now_playing");
   setAttribute(Qt::WA_StyledBackground);
 
-  cover_ = new CoverView(10, this);
+  cover_ = new CoverView(0, this);
   cover_->setMaximumWidth(420);
   title_ = new QLabel(this);
   title_->setObjectName("np_title");

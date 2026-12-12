@@ -69,7 +69,8 @@ QListWidget::item:selected:!active { background: @tint@; color: @text@; }
 #now_playing, #queue_box { background: @panel@; }
 #stage_title { color: #ffffff; font-size: 24px; font-weight: 700; background: transparent; }
 #stage_artist { color: rgba(255, 255, 255, 0.68); font-size: 15px; background: transparent; }
-#stage_status { color: rgba(255, 255, 255, 0.5); font-size: 12px; background: transparent; }
+#stage_controls { background: transparent; border: none; }
+QLabel#stage_time { color: rgba(255, 255, 255, 0.72); font-size: 12px; background: transparent; }
 #stage_cover { background: transparent; }
 #empty_state { background: @base@; }
 #queue_head { background: @panel@; border-top: 1px solid @border@; }
@@ -88,6 +89,9 @@ QSlider::sub-page:horizontal { background: @accent@; border-radius: 2px; }
 QSlider::sub-page:horizontal:disabled { background: transparent; }
 QSlider::handle:horizontal { background: transparent; width: 12px; height: 12px; margin: -4px 0; border-radius: 6px; }
 QSlider[hot="true"]::handle:horizontal { background: @text@; }
+QSlider#stage_seek::groove:horizontal { background: rgba(255, 255, 255, 0.22); }
+QSlider#stage_seek::sub-page:horizontal { background: #ffffff; }
+QSlider#stage_seek[hot="true"]::handle:horizontal { background: #ffffff; }
 
 QScrollBar:vertical { background: transparent; width: 12px; margin: 0; }
 QScrollBar::handle:vertical { background: @scroll@; border-radius: 4px; min-height: 36px; margin: 2px 2px 2px 2px; }
@@ -120,6 +124,7 @@ QPushButton#stage_button { background: rgba(255, 255, 255, 0.10); color: #ffffff
                            border-radius: 15px; padding: 6px 16px; }
 QPushButton#stage_button:hover { background: rgba(255, 255, 255, 0.18); border-color: rgba(255, 255, 255, 0.32); }
 QPushButton#stage_button:pressed { background: rgba(255, 255, 255, 0.26); }
+QPushButton#stage_button:checked { background: rgba(255, 255, 255, 0.26); border-color: rgba(255, 255, 255, 0.4); }
 QPushButton#stage_button:disabled { color: rgba(255, 255, 255, 0.35); background: rgba(255, 255, 255, 0.05); }
 
 QStatusBar { background: @bg@; color: @dim@; border-top: 1px solid @border@; font-size: 12px; }

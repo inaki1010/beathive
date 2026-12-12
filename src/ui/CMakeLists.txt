@@ -13,6 +13,7 @@ add_library(bh_ui STATIC
   library_dialog.cpp
   library_service.cpp
   lastfm_scrobbler.cpp
+  lyrics_service.cpp
   main_window.cpp
   nav_tree.cpp
   now_playing_panel.cpp

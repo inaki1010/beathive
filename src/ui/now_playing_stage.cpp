@@ -1,30 +1,27 @@
 #include "ui/now_playing_stage.hpp"
 
 #include <QFile>
-#include <QFileInfo>
 #include <QFontDatabase>
-#include <QDir>
 #include <QHBoxLayout>
 #include <QImage>
-#include <QJsonDocument>
-#include <QJsonObject>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QMouseEvent>
-#include <QNetworkReply>
-#include <QNetworkRequest>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QSignalBlocker>
 #include <QTimer>
-#include <QUrl>
-#include <QUrlQuery>
 #include <QVBoxLayout>
 #include <algorithm>
 #include <array>
 #include <cmath>
 
 #include "core/util/text.hpp"
+#include "ui/controls.hpp"
+#include "ui/glyphs.hpp"
+#include "ui/lyrics_service.hpp"
 #include "ui/qt_util.hpp"
 #include "ui/theme.hpp"
 
@@ -186,12 +183,18 @@ QImage blur_image(const QImage& image, int radius) {
   return out;
 }
 
-NowPlayingStage::NowPlayingStage(CoverCache& covers, QWidget* parent) : QWidget(parent), covers_(covers) {
+namespace {
+QString time_text(std::chrono::milliseconds ms) { return qs(text::format_duration(ms)); }
+}  // namespace
+
+NowPlayingStage::NowPlayingStage(CoverCache& covers, LyricsService& lyrics, QWidget* parent)
+    : QWidget(parent), covers_(covers), lyrics_service_(lyrics) {
   setObjectName("now_playing_stage");
   setAttribute(Qt::WA_StyledBackground);
   setAttribute(Qt::WA_OpaquePaintEvent);
   setMinimumSize(520, 360);
   setMouseTracking(true);
+  setFocusPolicy(Qt::StrongFocus);
 
   cover_ = new QLabel(this);
   cover_->setObjectName("stage_cover");
@@ -200,37 +203,110 @@ NowPlayingStage::NowPlayingStage(CoverCache& covers, QWidget* parent) : QWidget(
   title_->setObjectName("stage_title");
   artist_ = new QLabel(this);
   artist_->setObjectName("stage_artist");
-  status_ = new QLabel(this);
-  status_->setObjectName("stage_status");
-  status_->setWordWrap(true);
-  status_->setTextInteractionFlags(Qt::TextSelectableByMouse);
 
-  online_button_ = new QPushButton(tr("Find lyrics online"), this);
-  online_button_->setObjectName("stage_button");
-  online_button_->setCursor(Qt::PointingHandCursor);
-  online_button_->setEnabled(false);
-  fullscreen_button_ = new QPushButton(tr("⛶  Fullscreen"), this);
-  fullscreen_button_->setObjectName("stage_button");
-  fullscreen_button_->setCursor(Qt::PointingHandCursor);
-  for (auto* button : {online_button_, fullscreen_button_}) button->setFixedHeight(32);
+  auto button = [this](const QString& text, bool checkable) {
+    auto* b = new QPushButton(text, this);
+    b->setObjectName("stage_button");
+    b->setCursor(Qt::PointingHandCursor);
+    b->setFocusPolicy(Qt::NoFocus);
+    b->setFixedHeight(32);
+    b->setCheckable(checkable);
+    return b;
+  };
+  online_button_ = button(tr("Find lyrics online"), false);
+  online_button_->setToolTip(tr("Searches lrclib.net (sends the title, artist, album and length) and saves the lyrics next to the song"));
+  layout_button_ = button(tr("Album view"), true);
+  layout_button_->setToolTip(tr("Show a large cover, title and artist beside the lyrics"));
+  controls_button_ = button(tr("Controls"), true);
+  controls_button_->setToolTip(tr("Show playback controls"));
+  fullscreen_button_ = button(tr("⛶  Fullscreen"), false);
   connect(online_button_, &QPushButton::clicked, this, &NowPlayingStage::find_online_lyrics);
+  connect(layout_button_, &QPushButton::toggled, this, [this](bool on) { set_layout(on ? Layout::Album : Layout::Lyrics); });
+  connect(controls_button_, &QPushButton::toggled, this, &NowPlayingStage::set_controls_enabled);
   connect(fullscreen_button_, &QPushButton::clicked, this, [this] { emit fullscreenRequested(!fullscreen_); });
 
   auto* names = new QVBoxLayout;
   names->setSpacing(2);
   names->addWidget(title_);
   names->addWidget(artist_);
-  names->addWidget(status_);
+  names->addStretch();
   auto* top = new QHBoxLayout;
-  top->setSpacing(16);
+  top->setSpacing(12);
   top->addWidget(cover_, 0, Qt::AlignTop);
+  top->addSpacing(4);
   top->addLayout(names, 1);
-  top->addWidget(online_button_, 0, Qt::AlignTop);
-  top->addWidget(fullscreen_button_, 0, Qt::AlignTop);
+  for (auto* b : {online_button_, layout_button_, controls_button_, fullscreen_button_}) top->addWidget(b, 0, Qt::AlignTop);
   auto* layout = new QVBoxLayout(this);
   layout->setContentsMargins(24, 20, 24, 0);
   layout->addLayout(top);
   layout->addStretch();
+
+  // Playback controls, floating above the spectrum while fullscreen.
+  controls_ = new QWidget(this);
+  controls_->setObjectName("stage_controls");
+  controls_->setAttribute(Qt::WA_StyledBackground);
+  prev_button_ = new IconButton(Glyph::Prev, 40, 22, controls_);
+  play_button_ = new IconButton(Glyph::Play, 48, 24, controls_);
+  play_button_->set_look(IconButton::Look::Round);
+  next_button_ = new IconButton(Glyph::Next, 40, 22, controls_);
+  prev_button_->setToolTip(tr("Previous"));
+  play_button_->setToolTip(tr("Play / Pause"));
+  next_button_->setToolTip(tr("Next"));
+  for (auto* b : {prev_button_, play_button_, next_button_}) b->set_on_dark(true);
+  elapsed_ = new QLabel("0:00", controls_);
+  remaining_ = new QLabel("0:00", controls_);
+  for (auto* l : {elapsed_, remaining_}) {
+    l->setObjectName("stage_time");
+    l->setFixedWidth(44);
+  }
+  elapsed_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+  seek_ = new SeekSlider(controls_);
+  seek_->setObjectName("stage_seek");
+  seek_->setFocusPolicy(Qt::NoFocus);
+  seek_->setRange(0, 0);
+  // Buttons beside the seek bar (Lyrics layout), or centred under it (Album layout).
+  auto* buttons = new QWidget(controls_);
+  buttons_layout_ = new QHBoxLayout(buttons);
+  buttons_layout_->setContentsMargins(0, 0, 0, 0);
+  buttons_layout_->addStretch();
+  buttons_layout_->addWidget(prev_button_);
+  buttons_layout_->addWidget(play_button_);
+  buttons_layout_->addWidget(next_button_);
+  buttons_layout_->addStretch();
+  auto* timeline = new QWidget(controls_);
+  auto* timeline_layout = new QHBoxLayout(timeline);
+  timeline_layout->setContentsMargins(0, 0, 0, 0);
+  timeline_layout->setSpacing(8);
+  timeline_layout->addWidget(elapsed_);
+  timeline_layout->addWidget(seek_, 1);
+  timeline_layout->addWidget(remaining_);
+  controls_layout_ = new QBoxLayout(QBoxLayout::LeftToRight, controls_);
+  controls_layout_->addWidget(buttons);
+  controls_layout_->addWidget(timeline, 1);
+  connect(prev_button_, &IconButton::clicked, this, &NowPlayingStage::previousRequested);
+  connect(play_button_, &IconButton::clicked, this, &NowPlayingStage::playPauseRequested);
+  connect(next_button_, &IconButton::clicked, this, &NowPlayingStage::nextRequested);
+  connect(seek_, &QSlider::sliderPressed, this, [this] { seek_dragging_ = true; });
+  connect(seek_, &QSlider::sliderMoved, this, [this](int v) { elapsed_->setText(time_text(std::chrono::milliseconds(v))); });
+  connect(seek_, &QSlider::sliderReleased, this, [this] {
+    seek_dragging_ = false;
+    const std::chrono::milliseconds at(seek_->sliderPosition());
+    emit seekRequested(at);
+    set_position(at, state_);
+  });
+  controls_->hide();
+
+  connect(&lyrics_service_, &LyricsService::fetched, this, [this](TrackId id, bool found, const QString& message) {
+    if (!track_.id || id != track_.id) return;
+    searching_ = false;
+    if (found) {
+      reload_lyrics();
+    } else {
+      lyric_status_ = message;
+      update_chrome();
+      update();
+    }
+  });
 
   animation_ = new QTimer(this);
   animation_->setTimerType(Qt::PreciseTimer);
@@ -241,54 +317,37 @@ NowPlayingStage::NowPlayingStage(CoverCache& covers, QWidget* parent) : QWidget(
 }
 
 void NowPlayingStage::set_track(const Track* track) {
-  ++request_generation_;
-  if (reply_) {
-    reply_->abort();
-    reply_->deleteLater();
-    reply_.clear();
-  }
-  track_id_ = track ? track->id : TrackId{};
+  track_ = track ? *track : Track{};
   position_ = std::chrono::milliseconds{0};
   position_clock_.invalidate();
-  lines_.clear();
-  lyric_layout_size_ = {};
-  snap_scroll_ = true;
+  searching_ = false;
   background_ = {};
   blurred_cover_ = {};
+  cover_art_ = {};
   tint_ = theme().accent;
   cover_->clear();
-  cover_->hide();
   if (!track) {
     track_title_.clear();
     track_artist_.clear();
     track_album_.clear();
-    current_path_.clear();
-    duration_ = std::chrono::milliseconds{0};
     title_->setText(tr("Nothing playing"));
     artist_->clear();
-    lyric_status_ = tr("Start a track to show its lyrics and visualizer.");
-    online_button_->setEnabled(false);
   } else {
-    current_path_ = track->file.path;
-    duration_ = track->audio.duration;
     track_title_ = track->tags.title.empty() ? from_path(track->file.path.stem()) : qs(track->tags.title);
     track_artist_ = qs(track->tags.artist_display());
     track_album_ = qs(track->tags.album);
     title_->setText(track_title_);
     artist_->setText(track_artist_);
-    online_button_->setEnabled(!track_title_.isEmpty() && !track_artist_.isEmpty());
     if (track->art) {
-      const QPixmap cover = covers_.get(track->art, 500);
-      if (!cover.isNull()) {
-        const QImage small = cover.toImage().convertToFormat(QImage::Format_RGB32)
+      cover_art_ = covers_.get(track->art, 900);
+      if (!cover_art_.isNull()) {
+        const QImage small = cover_art_.toImage().convertToFormat(QImage::Format_RGB32)
                                  .scaled(160, 160, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
         blurred_cover_ = blur_image(small, 8);
         tint_ = cover_tint(small);
-        cover_->setPixmap(rounded_cover(cover, cover_->width(), devicePixelRatioF()));
-        cover_->show();
+        cover_->setPixmap(rounded_cover(cover_art_, cover_->width(), devicePixelRatioF()));
       }
     }
-    load_local_lyrics();
   }
   if (blurred_cover_.isNull()) {  // no art: a soft wash of the theme accent instead
     QImage wash(3, 3, QImage::Format_RGB32);
@@ -298,8 +357,29 @@ void NowPlayingStage::set_track(const Track* track) {
       for (int x = 0; x < 3; ++x) wash.setPixel(x, y, mix(dark, accent, amounts[y][x]).rgb());
     blurred_cover_ = blur_image(wash.scaled(96, 96, Qt::IgnoreAspectRatio, Qt::SmoothTransformation), 8);
   }
-  status_->setText(lyric_status_);
-  update();
+  const auto duration = track_.audio.duration;
+  seek_->setRange(0, static_cast<int>(duration.count()));
+  seek_->setEnabled(track_.id && duration.count() > 0);
+  seek_->setValue(0);
+  elapsed_->setText("0:00");
+  remaining_->setText(time_text(duration));
+  reload_lyrics();
+}
+
+void NowPlayingStage::reload_lyrics() {
+  const auto file = track_.id ? lyrics_service_.find(track_.file.path) : std::nullopt;
+  has_lyrics_file_ = file.has_value();
+  if (!track_.id) {
+    set_lyrics({}, tr("Start a track to show its lyrics and visualizer."));
+  } else if (!file) {
+    set_lyrics({}, searching_ ? tr("Searching LRCLIB…") : tr("No lyrics for this song yet."));
+  } else {
+    QFile f(*file);
+    auto parsed = f.open(QIODevice::ReadOnly | QIODevice::Text) ? parse_lrc(QString::fromUtf8(f.readAll())) : std::vector<LyricLine>{};
+    const bool empty = parsed.empty();
+    set_lyrics(std::move(parsed), empty ? tr("This song's lyrics file has no timestamps.") : QString());
+  }
+  update_chrome();
 }
 
 void NowPlayingStage::set_position(std::chrono::milliseconds position, playback::PlayState state) {
@@ -307,72 +387,61 @@ void NowPlayingStage::set_position(std::chrono::milliseconds position, playback:
   position_ = position;
   state_ = state;
   position_clock_.start();
+  play_button_->set_glyph(state == playback::PlayState::Playing ? Glyph::Pause : Glyph::Play);
+  if (!seek_dragging_) {
+    seek_->setValue(static_cast<int>(position.count()));
+    elapsed_->setText(time_text(position));
+  }
   update();
 }
 
 void NowPlayingStage::set_fullscreen(bool fullscreen) {
   fullscreen_ = fullscreen;
   fullscreen_button_->setText(fullscreen ? tr("×  Exit fullscreen") : tr("⛶  Fullscreen"));
-  lyric_layout_size_ = {};
-  snap_scroll_ = true;
+  update_chrome();
+  if (fullscreen) QTimer::singleShot(0, this, [this] { setFocus(); });
 }
 
-void NowPlayingStage::load_local_lyrics() {
-  const QFileInfo info(from_path(current_path_));
-  const QString base = info.dir().filePath(info.completeBaseName());
-  const QString candidates[] = {base + ".lrc", from_path(current_path_) + ".lrc"};
-  for (const QString& path : candidates) {
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) continue;
-    const auto parsed = parse_lrc(QString::fromUtf8(file.readAll()));
-    if (parsed.empty()) continue;
-    set_lyrics(parsed, tr("Synced lyrics loaded from %1").arg(QFileInfo(path).fileName()));
-    return;
+void NowPlayingStage::set_layout(Layout layout) {
+  if (layout_ == layout) return;
+  layout_ = layout;
+  update_chrome();
+  update();
+}
+
+void NowPlayingStage::set_controls_enabled(bool on) {
+  if (controls_enabled_ == on) return;
+  controls_enabled_ = on;
+  update_chrome();
+  update();
+}
+
+void NowPlayingStage::update_chrome() {
+  const bool album = layout_ == Layout::Album;
+  cover_->setVisible(!album && !cover_art_.isNull());
+  title_->setVisible(!album || !track_.id);
+  artist_->setVisible(!album);
+  online_button_->setVisible(track_.id && !has_lyrics_file_);
+  online_button_->setEnabled(!searching_ && !track_title_.isEmpty() && !track_artist_.isEmpty());
+  online_button_->setText(searching_ ? tr("Searching…") : tr("Find lyrics online"));
+  controls_button_->setVisible(fullscreen_);
+  {
+    const QSignalBlocker a(layout_button_), b(controls_button_);
+    layout_button_->setChecked(album);
+    controls_button_->setChecked(controls_enabled_);
   }
-  set_lyrics({}, tr("No local timed lyrics. Add a same-name .lrc file, or search LRCLIB online."));
+  controls_->setVisible(fullscreen_ && controls_enabled_);
+  place_controls();
+  lyric_layout_size_ = {};
 }
 
 void NowPlayingStage::find_online_lyrics() {
-  if (track_title_.isEmpty() || track_artist_.isEmpty()) return;
-  if (reply_) {
-    reply_->abort();
-    reply_->deleteLater();
-  }
-  const auto generation = ++request_generation_;
-  QUrl url(QStringLiteral("https://lrclib.net/api/get"));
-  QUrlQuery query;
-  query.addQueryItem("track_name", track_title_);
-  query.addQueryItem("artist_name", track_artist_);
-  if (!track_album_.isEmpty()) query.addQueryItem("album_name", track_album_);
-  if (duration_.count() > 0) query.addQueryItem("duration", QString::number(duration_.count() / 1000.0, 'f', 3));
-  url.setQuery(query);
-  QNetworkRequest request(url);
-  request.setRawHeader("User-Agent", "BeatHive/0.1 (desktop music player)");
-  request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
-  set_lyrics({}, tr("Searching LRCLIB. Track title, artist, album and duration are sent to the lyrics service."));
-  online_button_->setEnabled(false);
-  reply_ = network_.get(request);
-  auto* reply = reply_.data();
-  connect(reply, &QNetworkReply::finished, this, [this, reply, generation] {
-    const QByteArray payload = reply->readAll();
-    const auto error = reply->error();
-    reply->deleteLater();
-    if (generation != request_generation_) return;
-    reply_.clear();
-    online_button_->setEnabled(!track_title_.isEmpty() && !track_artist_.isEmpty());
-    if (error != QNetworkReply::NoError) {
-      set_lyrics({}, tr("Could not retrieve lyrics from LRCLIB: %1").arg(reply->errorString()));
-      return;
-    }
-    const auto document = QJsonDocument::fromJson(payload);
-    const QString synced = document.object().value("syncedLyrics").toString();
-    auto parsed = parse_lrc(synced);
-    if (parsed.empty()) {
-      set_lyrics({}, tr("LRCLIB has no timed lyrics for this track."));
-      return;
-    }
-    set_lyrics(std::move(parsed), tr("Timed lyrics from LRCLIB"));
-  });
+  if (!track_.id || searching_) return;
+  searching_ = true;
+  lyric_status_ = tr("Searching LRCLIB…");
+  update_chrome();
+  update();
+  lyrics_service_.fetch({&track_});
 }
 
 void NowPlayingStage::set_lyrics(std::vector<LyricLine> lines, const QString& message) {
@@ -382,7 +451,6 @@ void NowPlayingStage::set_lyrics(std::vector<LyricLine> lines, const QString& me
   lyric_layout_size_ = {};
   snap_scroll_ = true;
   lyric_status_ = message;
-  status_->setText(message);
   update();
 }
 
@@ -408,7 +476,18 @@ void NowPlayingStage::showEvent(QShowEvent*) {
 
 void NowPlayingStage::hideEvent(QHideEvent*) { animation_->stop(); }
 
-void NowPlayingStage::resizeEvent(QResizeEvent*) { background_ = {}; }
+void NowPlayingStage::resizeEvent(QResizeEvent*) {
+  background_ = {};
+  place_controls();
+}
+
+void NowPlayingStage::keyPressEvent(QKeyEvent* event) {
+  if (event->key() == Qt::Key_Space && event->modifiers() == Qt::NoModifier) {
+    emit playPauseRequested();
+    return event->accept();
+  }
+  QWidget::keyPressEvent(event);  // Escape reaches the fullscreen dialog, which closes
+}
 
 int NowPlayingStage::line_at(QPoint pos) const {
   const QRect area = lyrics_area();
@@ -423,7 +502,8 @@ int NowPlayingStage::line_at(QPoint pos) const {
 }
 
 void NowPlayingStage::mousePressEvent(QMouseEvent* event) {
-  const int line = event->button() == Qt::LeftButton && track_id_ ? line_at(event->position().toPoint()) : -1;
+  setFocus();
+  const int line = event->button() == Qt::LeftButton && track_.id ? line_at(event->position().toPoint()) : -1;
   if (line < 0) return QWidget::mousePressEvent(event);
   const auto at = lines_[static_cast<std::size_t>(line)].time;
   emit seekRequested(at);
@@ -432,7 +512,7 @@ void NowPlayingStage::mousePressEvent(QMouseEvent* event) {
 }
 
 void NowPlayingStage::mouseMoveEvent(QMouseEvent* event) {
-  const int line = track_id_ ? line_at(event->position().toPoint()) : -1;
+  const int line = track_.id ? line_at(event->position().toPoint()) : -1;
   if (line != hovered_line_) {
     hovered_line_ = line;
     if (line >= 0) setCursor(Qt::PointingHandCursor);
@@ -453,10 +533,90 @@ QRect NowPlayingStage::spectrum_area() const {
   return QRect(0, height() - h, width(), h);
 }
 
+void NowPlayingStage::place_controls() {
+  if (layout_ == Layout::Album) {
+    controls_layout_->setDirection(QBoxLayout::TopToBottom);
+    controls_layout_->setContentsMargins(0, 0, 0, 0);
+    controls_layout_->setSpacing(4);
+    buttons_layout_->setSpacing(22);
+    // The timeline sits above the buttons, as on a phone.
+    if (controls_layout_->indexOf(seek_->parentWidget()) != 0) {
+      controls_layout_->removeWidget(seek_->parentWidget());
+      controls_layout_->insertWidget(0, seek_->parentWidget());
+    }
+    elapsed_->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);  // flush with the cover's edges
+    remaining_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    controls_->setGeometry(album_geometry().controls);
+  } else {
+    controls_layout_->setDirection(QBoxLayout::LeftToRight);
+    controls_layout_->setContentsMargins(14, 8, 22, 8);
+    controls_layout_->setSpacing(16);
+    buttons_layout_->setSpacing(8);
+    if (controls_layout_->indexOf(seek_->parentWidget()) != 1) {
+      controls_layout_->removeWidget(seek_->parentWidget());
+      controls_layout_->addWidget(seek_->parentWidget(), 1);
+    }
+    elapsed_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    remaining_->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    const int w = std::min(760, width() - 48), h = 64;
+    controls_->setGeometry((width() - w) / 2, spectrum_area().top() - h - 4, w, h);
+  }
+  controls_->raise();
+}
+
+NowPlayingStage::AlbumGeometry NowPlayingStage::album_geometry() const {
+  const QRect column = album_column();
+  const bool controls = fullscreen_ && controls_enabled_;
+  const int controls_h = controls ? 96 : 0;
+  constexpr int kCoverGap = 34;  // between the cover and the title
+  auto text_height = [](int title_px) { return static_cast<int>(kCoverGap + title_px * 1.3 + title_px * 0.6 * 1.5); };
+  AlbumGeometry g;
+  int cover = std::min(static_cast<int>(column.width() * 0.62),
+                       column.height() - text_height(std::clamp(column.width() / 14, 18, 44)) - controls_h - 12);
+  cover = std::max(cover, 80);
+  g.title_px = std::clamp(column.width() / 15, 18, 44);
+  g.artist_px = std::max(14, static_cast<int>(g.title_px * 0.6));
+  const int text_h = text_height(g.title_px);
+  const int block = cover + text_h + (controls ? controls_h + 12 : 0);
+  const int left = column.left() + (column.width() - cover) / 2;
+  const int top = column.top() + std::max(0, (column.height() - block) / 2);
+  g.cover = QRect(left, top, cover, cover);
+  g.column_width = column.width();
+  g.text_top = top + cover + kCoverGap;
+  if (controls) g.controls = QRect(left, top + cover + text_h + 12, cover, controls_h);
+  return g;
+}
+
+int NowPlayingStage::header_bottom() const {
+  int bottom = fullscreen_button_->geometry().bottom();
+  for (const QWidget* w : std::initializer_list<const QWidget*>{cover_, title_, artist_})
+    if (w->isVisibleTo(this)) bottom = std::max(bottom, w->geometry().bottom());
+  return bottom + 12;
+}
+
+QRect NowPlayingStage::content_area() const {
+  const int top = header_bottom();
+  const bool bar_above_spectrum = layout_ == Layout::Lyrics && controls_->isVisibleTo(this);
+  const int bottom = (bar_above_spectrum ? controls_->geometry().top() : spectrum_area().top()) - 8;
+  return QRect(32, top, width() - 64, std::max(60, bottom - top));
+}
+
+QRect NowPlayingStage::album_column() const {
+  const QRect c = content_area();
+  return QRect(c.left() + 24, c.top(), static_cast<int>(c.width() * 0.4), c.height());
+}
+
 QRect NowPlayingStage::lyrics_area() const {
-  const int top = std::max({cover_->geometry().bottom(), status_->geometry().bottom(), online_button_->geometry().bottom()}) + 12;
-  const int bottom = spectrum_area().top() - 8;
-  return QRect(32, top, width() - 64, std::max(40, bottom - top));
+  const QRect c = content_area();
+  if (layout_ == Layout::Lyrics) return c;
+  const int left = album_column().right() + std::max(32, c.width() / 18);
+  return QRect(left, c.top(), c.right() - left - 16, c.height());
+}
+
+int NowPlayingStage::lyric_pixel_size() const {
+  const QRect area = lyrics_area();
+  if (layout_ == Layout::Album) return std::clamp(std::min(area.height() / 10, area.width() / 14), 20, 46);
+  return std::clamp(area.height() / 9, 22, 54);
 }
 
 void NowPlayingStage::layout_lyrics() {
@@ -465,12 +625,13 @@ void NowPlayingStage::layout_lyrics() {
   lyric_layout_size_ = area.size();
   line_tops_.clear();
   line_heights_.clear();
-  const QFont font = lyric_font(this->font(), std::clamp(area.height() / 9, 22, 54));
+  const QFont font = lyric_font(this->font(), lyric_pixel_size());
   const QFontMetrics metrics(font);
   const int gap = font.pixelSize() * 3 / 5;
+  const int align = layout_ == Layout::Album ? Qt::AlignLeft : Qt::AlignHCenter;
   int y = 0;
   for (const auto& line : lines_) {
-    const QRect r = metrics.boundingRect(QRect(0, 0, area.width(), 100000), Qt::AlignHCenter | Qt::TextWordWrap, line.text);
+    const QRect r = metrics.boundingRect(QRect(0, 0, area.width(), 100000), align | Qt::TextWordWrap, line.text);
     line_tops_.push_back(y);
     line_heights_.push_back(r.height());
     y += r.height() + gap;
@@ -551,8 +712,55 @@ void NowPlayingStage::paint_background(QPainter& p) {
   p.drawTiledPixmap(canvas, grain());
 }
 
+void NowPlayingStage::paint_album(QPainter& p, const QRect&) {
+  if (!track_.id) return;
+  const AlbumGeometry g = album_geometry();
+  const QRect cover_rect = g.cover;
+  const int cover = cover_rect.width();
+
+  p.save();
+  p.setPen(Qt::NoPen);
+  p.setClipRect(cover_rect);
+  if (!cover_art_.isNull()) {
+    const QSizeF src = cover_art_.deviceIndependentSize();
+    const qreal side = std::min(src.width(), src.height());
+    const QRectF source((src.width() - side) / 2, (src.height() - side) / 2, side, side);
+    p.drawPixmap(QRectF(cover_rect), cover_art_,
+                 QRectF(source.topLeft() * cover_art_.devicePixelRatio(), source.size() * cover_art_.devicePixelRatio()));
+  } else {
+    QLinearGradient fill(cover_rect.topLeft(), cover_rect.bottomRight());
+    fill.setColorAt(0, mix(QColor(20, 22, 30), tint_, 0.45));
+    fill.setColorAt(1, QColor(14, 16, 22));
+    p.fillRect(cover_rect, fill);
+    const int glyph = cover / 3;
+    paint_glyph(p, Glyph::Note, QRectF(cover_rect.center().x() - glyph / 2.0, cover_rect.center().y() - glyph / 2.0, glyph, glyph),
+                QColor(255, 255, 255, 120));
+  }
+  p.restore();
+
+  // Title and artist, centred under the cover.
+  int y = g.text_top;
+  auto line = [&](const QFont& font, const QColor& color, const QString& text, double spacing) {
+    if (text.isEmpty()) return;
+    p.setFont(font);
+    p.setPen(color);
+    const int h = static_cast<int>(font.pixelSize() * spacing);
+    // Centred on the cover, but free to run wider than it, up to the column.
+    const int w = g.column_width;
+    const QString elided = QFontMetrics(font).elidedText(text, Qt::ElideRight, w);
+    p.drawText(QRect(cover_rect.center().x() - w / 2, y, w, h), Qt::AlignHCenter | Qt::AlignVCenter, elided);
+    y += h;
+  };
+  line(lyric_font(this->font(), g.title_px), Qt::white, track_title_, 1.3);
+  QFont artist_font = this->font();
+  artist_font.setPixelSize(g.artist_px);
+  artist_font.setWeight(QFont::Medium);
+  line(artist_font, QColor(255, 255, 255, 170), track_artist_, 1.5);
+}
+
 void NowPlayingStage::paint_lyrics(QPainter& p, const QRect& area) {
-  const QFont font = lyric_font(this->font(), std::clamp(area.height() / 9, 22, 54));
+  const bool left = layout_ == Layout::Album;
+  const QFont font = lyric_font(this->font(), lyric_pixel_size());
   p.setFont(font);
   const double center_y = area.center().y();
 
@@ -562,11 +770,13 @@ void NowPlayingStage::paint_lyrics(QPainter& p, const QRect& area) {
     small.setWeight(QFont::Medium);
     p.setFont(small);
     p.setPen(QColor(255, 255, 255, 170));
-    p.drawText(area.adjusted(40, 0, -40, 0), Qt::AlignCenter | Qt::TextWordWrap, lyric_status_);
+    p.drawText(left ? area : area.adjusted(40, 0, -40, 0), (left ? Qt::AlignLeft | Qt::AlignVCenter : Qt::AlignCenter) | Qt::TextWordWrap,
+               lyric_status_);
     return;
   }
 
   const double pitch = font.pixelSize() * 1.6;  // roughly one line plus its gap
+  const int flags = (left ? Qt::AlignLeft : Qt::AlignHCenter) | Qt::AlignVCenter | Qt::TextWordWrap;
   p.save();
   p.setClipRect(area.adjusted(-32, -8, 32, 8));
   for (std::size_t i = 0; i < lines_.size(); ++i) {
@@ -581,13 +791,13 @@ void NowPlayingStage::paint_lyrics(QPainter& p, const QRect& area) {
     const int alpha = static_cast<int>(255 * std::min(1.0, 0.34 + hover + 0.66 * emphasis) * edge);
     if (alpha <= 2) continue;
 
-    const QRectF box(-area.width() / 2.0, -h / 2, area.width(), h);
-    const QString& text = lines_[i].text;
+    // Scale around the line's anchor: its centre, or its left edge in the Album layout.
+    const QRectF box(left ? 0.0 : -area.width() / 2.0, -h / 2, area.width(), h);
     p.save();
-    p.translate(area.center().x(), y);
+    p.translate(left ? area.left() : area.center().x(), y);
     p.scale(scale, scale);
     p.setPen(QColor(255, 255, 255, alpha));
-    p.drawText(box, Qt::AlignCenter | Qt::TextWordWrap, text);
+    p.drawText(box, flags, lines_[i].text);
     p.restore();
   }
   p.restore();
@@ -637,6 +847,7 @@ void NowPlayingStage::paintEvent(QPaintEvent*) {
   p.setRenderHint(QPainter::TextAntialiasing);
   paint_background(p);
   layout_lyrics();
+  if (layout_ == Layout::Album) paint_album(p, album_column());
   paint_lyrics(p, lyrics_area());
   paint_spectrum(p, spectrum_area());
 }

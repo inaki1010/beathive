@@ -21,6 +21,8 @@ class CoverRepo {
 
   Result<void> add_album_image(const AlbumKey& album, ArtId art);
   Result<std::vector<ArtId>> album_images(const AlbumKey& album);
+  // Takes an added image out of the album's choices (and stops using it if it was chosen).
+  Result<void> remove_album_image(const AlbumKey& album, ArtId art);
 
   // The cover the scanner found for a track (embedded or next to it), ignoring any choice.
   Result<std::optional<ArtId>> scanned_art(TrackId track);

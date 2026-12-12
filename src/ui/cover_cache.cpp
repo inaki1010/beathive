@@ -1,6 +1,8 @@
 #include "ui/cover_cache.hpp"
+#include "core/util/hash.hpp"
 
 #include <QBuffer>
+#include <QFile>
 #include <QImage>
 #include <QImageReader>
 
@@ -36,22 +38,32 @@ qint64 pixmap_bytes(const QPixmap& pm) {
 
 }  // namespace
 
+// Tries every place the image is known to be and decodes the first whose bytes still are that
+// image: a song's embedded cover or an image file may have been replaced since it was recorded,
+// and showing whatever is there now would show the wrong picture.
 QImage CoverCache::load(ArtId id, int size) {
-  auto src = art_.source(id);
-  if (!src || !*src) return {};
-  const std::string& s = **src;
-  if (s.starts_with("embedded:")) {
-    auto cover = tags::read_cover(path_from_utf8(s.substr(9)));
-    if (!cover || !*cover) return {};
-    QByteArray data = QByteArray::fromRawData(reinterpret_cast<const char*>((*cover)->data.data()),
-                                              static_cast<qsizetype>((*cover)->data.size()));
+  auto hash = art_.hash(id);
+  auto sources = art_.sources(id);
+  if (!hash || !*hash || !sources) return {};
+  for (const std::string& s : *sources) {
+    std::vector<unsigned char> bytes;
+    if (s.starts_with("embedded:")) {
+      auto cover = tags::read_cover(path_from_utf8(s.substr(9)));
+      if (!cover || !*cover) continue;
+      bytes = std::move((*cover)->data);
+    } else if (s.starts_with("file:")) {
+      QFile f(qs(s.substr(5)));
+      if (!f.open(QIODevice::ReadOnly)) continue;
+      const QByteArray all = f.readAll();
+      bytes.assign(all.begin(), all.end());
+    } else {
+      continue;
+    }
+    if (bytes.empty() || content_hash(bytes) != **hash) continue;
+    QByteArray data = QByteArray::fromRawData(reinterpret_cast<const char*>(bytes.data()), static_cast<qsizetype>(bytes.size()));
     QBuffer buffer(&data);
     buffer.open(QIODevice::ReadOnly);
     QImageReader reader(&buffer);
-    return read_scaled(reader, size);
-  }
-  if (s.starts_with("file:")) {
-    QImageReader reader(qs(s.substr(5)));
     return read_scaled(reader, size);
   }
   return {};

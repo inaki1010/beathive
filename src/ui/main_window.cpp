@@ -1813,8 +1813,28 @@ void MainWindow::choose_cover(TrackId track, bool whole_album) {
                              error = qs(added.error().message);
                              return std::nullopt;
                            },
+                           [this, album, &tracks](ArtId art, QString& error) -> std::optional<std::vector<library::CoverCandidate>> {
+                             if (auto r = library::remove_cover_image(app_.db, album, art); !r) {
+                               error = qs(r.error().message);
+                               return std::nullopt;
+                             }
+                             auto fresh = library::cover_candidates(app_.db, tracks, album);
+                             if (!fresh) {
+                               error = qs(fresh.error().message);
+                               return std::nullopt;
+                             }
+                             return std::move(*fresh);
+                           },
                            this);
-  if (picker.exec() != QDialog::Accepted) return;
+  if (picker.exec() != QDialog::Accepted) {
+    if (picker.removed_any()) {  // a removed image may have been the cover in use
+      cache_.invalidate();
+      stage_track_ = {};
+      reload_all();
+      sync_playback();
+    }
+    return;
+  }
   const ArtId pick = picker.use_default() ? ArtId{} : picker.picked();
   auto saved = whole_album ? choices.set_album_choice(album, pick) : choices.set_track_choice(track, pick);
   if (!saved) {

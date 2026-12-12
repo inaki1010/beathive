@@ -1,4 +1,6 @@
 #include <QTemporaryDir>
+#include <QFile>
+#include "core/util/hash.hpp"
 #include <QImage>
 #include <QPainter>
 #include <QSignalSpy>
@@ -103,7 +105,11 @@ TEST_CASE("the cover cache stays within its memory budget and can hand back any 
     QImage img(1200, 1200, QImage::Format_RGB32);
     img.fill(QColor::fromHsv(i * 50, 200, 200));
     REQUIRE(img.save(from_path(path)));
-    ids.push_back(*art.get_or_create("h" + std::to_string(i), "file:" + path.string()));
+    QFile f(from_path(path));
+    REQUIRE(f.open(QIODevice::ReadOnly));
+    const QByteArray bytes = f.readAll();
+    const std::vector<unsigned char> data(bytes.begin(), bytes.end());
+    ids.push_back(*art.get_or_create(bh::content_hash(data), "file:" + path.string()));
   }
 
   CoverCache covers(db, 3 * 256 * 256 * 4 + 1024);  // room for three 256px covers
@@ -147,4 +153,24 @@ TEST_CASE("the scrobble point follows the chosen percentage and/or time") {
   lfm.set_rule({true, 10, true, 1});                                 // below Last.fm's minimums
   CHECK(lfm.rule().percent == 50);
   CHECK(lfm.rule().minutes == 4);
+}
+
+TEST_CASE("a cover whose recorded file now holds another picture isn't shown as that picture") {
+  bh::testutil::TempDir dir("cover_stale");
+  auto db = bh::testutil::open_db();
+  bh::db::ArtRepo art(db);
+  const auto path = dir.path / "cover.png";
+  auto save = [&](QColor c) {
+    QImage img(64, 64, QImage::Format_RGB32);
+    img.fill(c);
+    REQUIRE(img.save(from_path(path)));
+    QFile f(from_path(path));
+    REQUIRE(f.open(QIODevice::ReadOnly));
+    const QByteArray b = f.readAll();
+    return bh::content_hash(std::vector<unsigned char>(b.begin(), b.end()));
+  };
+  const auto red = *art.get_or_create(save(Qt::red), "file:" + path.string());
+  save(Qt::blue);  // the file is replaced afterwards
+  CoverCache covers(db);
+  CHECK(covers.get(red, 64).isNull());  // not the blue image now sitting at that path
 }

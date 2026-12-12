@@ -1,5 +1,7 @@
 #include "core/db/art_repo.hpp"
 
+#include <algorithm>
+
 namespace bh::db {
 
 Result<ArtId> ArtRepo::get_or_create(const std::string& hash, const std::string& source) {
@@ -46,6 +48,43 @@ Result<std::optional<std::string>> text_column(Database& db, const char* col, Ar
 }  // namespace
 
 Result<std::optional<std::string>> ArtRepo::source(ArtId id) { return text_column(db_, "source", id); }
+
+Result<std::vector<std::string>> ArtRepo::file_paths(ArtId id) {
+  auto st = db_.prepare("SELECT path FROM art_file WHERE art_id = ? ORDER BY path");
+  BH_TRY(st);
+  st->bind(1, id.value);
+  std::vector<std::string> out;
+  for (;;) {
+    auto row = st->step();
+    BH_TRY(row);
+    if (!*row) break;
+    out.push_back(st->text(0));
+  }
+  return out;
+}
+
+Result<std::vector<std::string>> ArtRepo::sources(ArtId id) {
+  std::vector<std::string> out;
+  auto first = source(id);
+  BH_TRY(first);
+  if (*first) out.push_back(**first);
+  auto files = file_paths(id);
+  BH_TRY(files);
+  for (auto& f : *files) out.push_back("file:" + f);
+  auto st = db_.prepare("SELECT path FROM track WHERE art_id = ? AND has_embedded_art = 1 LIMIT 8");
+  BH_TRY(st);
+  st->bind(1, id.value);
+  for (;;) {
+    auto row = st->step();
+    BH_TRY(row);
+    if (!*row) break;
+    out.push_back("embedded:" + st->text(0));
+  }
+  std::vector<std::string> unique;
+  for (auto& s : out)
+    if (std::find(unique.begin(), unique.end(), s) == unique.end()) unique.push_back(std::move(s));
+  return unique;
+}
 Result<std::optional<std::string>> ArtRepo::hash(ArtId id) { return text_column(db_, "hash", id); }
 
 }  // namespace bh::db

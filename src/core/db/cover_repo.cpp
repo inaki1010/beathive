@@ -54,6 +54,22 @@ Result<void> CoverRepo::add_album_image(const AlbumKey& album, ArtId art) {
   return st->run();
 }
 
+Result<void> CoverRepo::remove_album_image(const AlbumKey& album, ArtId art) {
+  auto st = db_.prepare("DELETE FROM album_cover_image WHERE album_artist_key = ? AND album = ? AND art_id = ?");
+  BH_TRY(st);
+  st->bind(1, std::string_view(album.album_artist)).bind(2, std::string_view(album.album)).bind(3, art.value);
+  BH_TRY(st->run());
+  auto chosen = album_choice(album);
+  BH_TRY(chosen);
+  if (*chosen && **chosen == art) BH_TRY(set_album_choice(album, ArtId{}));
+  auto tracks = db_.prepare(
+      "DELETE FROM track_cover WHERE art_id = ? AND track_id IN "
+      "(SELECT id FROM track WHERE album_artist_key = ? AND album = ?)");
+  BH_TRY(tracks);
+  tracks->bind(1, art.value).bind(2, std::string_view(album.album_artist)).bind(3, std::string_view(album.album));
+  return tracks->run();
+}
+
 Result<std::vector<ArtId>> CoverRepo::album_images(const AlbumKey& album) {
   auto st = db_.prepare("SELECT art_id FROM album_cover_image WHERE album_artist_key = ? AND album = ? ORDER BY rowid");
   BH_TRY(st);

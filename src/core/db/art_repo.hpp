@@ -1,6 +1,7 @@
 #pragma once
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "core/db/sqlite.hpp"
 #include "core/model/ids.hpp"
@@ -17,6 +18,12 @@ class ArtRepo {
   Result<void> remember_file(const std::string& utf8_path, std::int64_t size, std::int64_t mtime, ArtId art);
 
   Result<std::optional<std::string>> source(ArtId id);
+  // Every place this image is known to be: its first source, image files mapped to it, and songs
+  // that embed it ("file:<path>" / "embedded:<path>"). Any of them may have changed since, so a
+  // reader should check the content hash.
+  Result<std::vector<std::string>> sources(ArtId id);
+  // Image files (UTF-8 paths) known to hold this image.
+  Result<std::vector<std::string>> file_paths(ArtId id);
   Result<std::optional<std::string>> hash(ArtId id);
 
  private:

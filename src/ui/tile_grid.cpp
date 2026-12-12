@@ -63,8 +63,6 @@ TileDetail::TileDetail(QWidget* parent) : QWidget(parent) {
   play_ = new IconButton(Glyph::Play, 38, 18, this);
   play_->set_look(IconButton::Look::Round);
   play_->setCursor(Qt::PointingHandCursor);
-  play->setCursor(Qt::PointingHandCursor);
-  play->setMinimumWidth(90);
 
   table_ = new QTableWidget(0, 3, this);
   table_->setObjectName("album_tracks");
@@ -360,7 +358,7 @@ void TileGrid::mousePressEvent(QMouseEvent* e) {
 
 void TileGrid::mouseDoubleClickEvent(QMouseEvent* e) {
   const int i = index_at(e->position().toPoint());
-  if (i >= 0 && e->button() == Qt::LeftButton) emit play_requested(i, 0);
+  if (i >= 0 && e->button() == Qt::LeftButton) emit play_requested(i, 0, false);
 }
 
 void TileGrid::mouseMoveEvent(QMouseEvent* e) {
@@ -402,7 +400,7 @@ void TileGrid::keyPressEvent(QKeyEvent* e) {
     case Qt::Key_Enter:
       if (current_ >= 0) {
         if (e->key() == Qt::Key_Space) set_expanded(current_ == expanded_ ? -1 : current_);
-        else emit play_requested(current_, 0);
+        else emit play_requested(current_, 0, false);
       }
       return;
     default: return QAbstractScrollArea::keyPressEvent(e);

@@ -140,6 +140,26 @@ bool looks_like_disc_folder(const fs::path& dir) {
 
 }  // namespace
 
+std::vector<fs::path> list_cover_images(const fs::path& dir) {
+  std::vector<fs::path> out;
+  auto scan = [&](const fs::path& d) {
+    std::error_code ec;
+    std::vector<fs::path> here;
+    for (auto it = fs::directory_iterator(d, fs::directory_options::skip_permission_denied, ec);
+         !ec && it != fs::directory_iterator(); it.increment(ec)) {
+      std::error_code e;
+      if (!it->is_regular_file(e) || !is_image(it->path())) continue;
+      if (const auto size = it->file_size(e); e || size < kMinBytes) continue;
+      here.push_back(it->path());
+    }
+    std::ranges::sort(here, [](const fs::path& a, const fs::path& b) { return a.filename().string() < b.filename().string(); });
+    out.insert(out.end(), here.begin(), here.end());
+  };
+  scan(dir);
+  if (looks_like_disc_folder(dir) && dir.has_parent_path()) scan(dir.parent_path());
+  return out;
+}
+
 std::optional<fs::path> find_cover_image(const fs::path& dir) {
   if (auto own = best_in(dir)) return own;
   if (looks_like_disc_folder(dir) && dir.has_parent_path()) return best_in(dir.parent_path());

@@ -35,11 +35,14 @@
 
 #include "core/db/folder_repo.hpp"
 #include "core/db/art_repo.hpp"
+#include "core/db/cover_repo.hpp"
+#include "core/library/cover_choices.hpp"
 #include "core/db/track_repo.hpp"
 #include "core/tags/tag_io.hpp"
 #include "core/util/hash.hpp"
 #include "core/util/paths.hpp"
 #include "core/util/text.hpp"
+#include "ui/cover_picker.hpp"
 #include "ui/glyphs.hpp"
 #include "ui/item_roles.hpp"
 #include "ui/library_dialog.hpp"
@@ -1052,9 +1055,14 @@ void MainWindow::show_tile_menu(const std::vector<TrackId>& ids, int row, const 
   auto* edit_album = menu.addAction(tr("Edit album metadata…"));
   auto* fix_feat = menu.addAction(tr("Fix Featured Artists…"));
   menu.addSeparator();
+  auto* song_cover = one ? menu.addAction(tr("Choose Song Cover…")) : nullptr;
+  auto* album_cover = menu.addAction(tr("Choose Album Cover…"));
+  menu.addSeparator();
   const auto lyrics = add_lyrics_actions(menu, picked_ids);
   auto* picked = menu.exec(global);
   if (!picked) return;  // dismissed (edit_song is null for a whole album, so it would match)
+  if (picked == song_cover) return choose_cover(picked_ids[0], false);
+  if (picked == album_cover) return choose_cover(ids[0], true);
   handle_lyrics_action(picked, lyrics, picked_ids);
   if (picked == play) play_ids(ids, one ? row : 0);
   else if (picked == next) app_.controller.play_next(picked_ids);
@@ -1159,10 +1167,17 @@ void MainWindow::show_track_menu(const QPoint& pos) {
   auto* show = menu.addAction(tr("Show in File Manager"));
   show->setEnabled(ids.size() == 1);
   menu.addSeparator();
+  auto* song_cover = menu.addAction(tr("Choose Song Cover…"));
+  auto* album_cover = menu.addAction(tr("Choose Album Cover…"));
+  song_cover->setEnabled(ids.size() == 1);
+  album_cover->setEnabled(ids.size() == 1);
+  menu.addSeparator();
   const auto lyrics = add_lyrics_actions(menu, ids);
 
   auto* picked = menu.exec(table_->viewport()->mapToGlobal(pos));
   if (!picked) return;
+  if (picked == song_cover) return choose_cover(ids[0], false);
+  if (picked == album_cover) return choose_cover(ids[0], true);
   handle_lyrics_action(picked, lyrics, ids);
   if (picked == play) {
     if (ids.size() == 1) play_row(idx.row());  // single track: play it within the whole list
@@ -1176,6 +1191,59 @@ void MainWindow::show_track_menu(const QPoint& pos) {
       QDesktopServices::openUrl(QUrl::fromLocalFile(from_path(t->file.path.parent_path())));
   } else if (picked == edit) edit_metadata(ids, false);
   else if (picked == fix_feat) fix_featured_artists_dialog(ids);
+}
+
+void MainWindow::choose_cover(TrackId track, bool whole_album) {
+  const Track* t = cache_.get(track);
+  if (!t) return;
+  const AlbumKey album = album_key_of(*t);
+  std::vector<Track> tracks;
+  if (whole_album) {  // every song of the album, whatever the search or sidebar shows
+    db::TrackFilter f;
+    f.album_artist = album.album_artist;
+    f.album = album.album;
+    if (auto ids = db::Query(app_.db).tracks(f, {SortField::Album, false}))
+      for (TrackId id : *ids)
+        if (const Track* x = cache_.get(id)) tracks.push_back(*x);
+  }
+  if (tracks.empty()) tracks.push_back(*t);
+
+  db::CoverRepo choices(app_.db);
+  const auto album_choice = choices.album_choice(album);
+  const auto track_choice = choices.track_choice(track);
+  const bool has_choice = whole_album ? (album_choice && *album_choice) : (track_choice && *track_choice);
+  ArtId current = t->art;
+  if (whole_album) {
+    if (album_choice && *album_choice) current = **album_choice;
+    else if (auto scanned = choices.scanned_art(tracks.front().id); scanned && *scanned) current = **scanned;
+  }
+
+  auto candidates = library::cover_candidates(app_.db, tracks, album);
+  if (!candidates) {
+    QMessageBox::warning(this, tr("Choose Cover"), tr("Couldn't look for covers: %1").arg(qs(candidates.error().message)));
+    return;
+  }
+  const QString what = whole_album ? (album.album.empty() ? tr("this album") : qs(album.album))
+                                   : (t->tags.title.empty() ? from_path(t->file.path.stem()) : qs(t->tags.title));
+  CoverPickerDialog picker(covers_, what, std::move(*candidates), current, has_choice,
+                           [this, album](const QString& path, QString& error) -> std::optional<library::CoverCandidate> {
+                             auto added = library::add_cover_image(app_.db, album, to_path(path));
+                             if (added) return *added;
+                             error = qs(added.error().message);
+                             return std::nullopt;
+                           },
+                           this);
+  if (picker.exec() != QDialog::Accepted) return;
+  const ArtId pick = picker.use_default() ? ArtId{} : picker.picked();
+  auto saved = whole_album ? choices.set_album_choice(album, pick) : choices.set_track_choice(track, pick);
+  if (!saved) {
+    QMessageBox::warning(this, tr("Choose Cover"), tr("Couldn't save the cover: %1").arg(qs(saved.error().message)));
+    return;
+  }
+  cache_.invalidate();
+  stage_track_ = {};  // the stage reloads its cover only when the track changes
+  reload_all();
+  sync_playback();
 }
 
 std::pair<QAction*, QAction*> MainWindow::add_lyrics_actions(QMenu& menu, const std::vector<TrackId>& ids) {
@@ -1317,6 +1385,10 @@ void MainWindow::edit_metadata(const std::vector<TrackId>& ids, bool album) {
         QMessageBox::critical(this, tr("Save failed"), tr("Could not update artwork for %1: %2").arg(from_path(trk->file.path.filename()), qs(art_updated.error().message)));
         break;
       }
+      // A cover written into the files is what the user wants to see: drop any earlier pick.
+      db::CoverRepo choices(app_.db);
+      (void)choices.set_track_choice(id, ArtId{});
+      if (album) (void)choices.set_album_choice(album_key_of(*trk), ArtId{});
     }
     ++saved;
   }

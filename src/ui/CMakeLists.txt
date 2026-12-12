@@ -10,6 +10,7 @@ add_library(bh_ui STATIC
   cover_cache.cpp
   filter_browser.cpp
   genres_view.cpp
+  personalize_dialog.cpp
   glyphs.cpp
   library_dialog.cpp
   library_service.cpp

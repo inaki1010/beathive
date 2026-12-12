@@ -189,8 +189,17 @@ ThemeNotifier& ThemeNotifier::instance() {
 QString theme_name(ThemeKind k) { return k == ThemeKind::Light ? "light" : "dark"; }
 ThemeKind theme_from_name(const QString& n) { return n == "light" ? ThemeKind::Light : ThemeKind::Dark; }
 
-void apply_theme(QApplication& app, ThemeKind kind) {
+void apply_theme(QApplication& app, ThemeKind kind, const QColor& accent) {
   g_theme = kind == ThemeKind::Light ? Theme::light() : Theme::dark();
+  if (accent.isValid()) {
+    Theme& a = g_theme;
+    // On the light theme a slightly deeper shade keeps the accent readable against white.
+    a.accent = kind == ThemeKind::Light ? accent.darker(112) : accent;
+    a.accent_tint = a.accent;
+    a.accent_tint.setAlpha(kind == ThemeKind::Light ? 44 : 48);
+    const double luma = 0.2126 * a.accent.redF() + 0.7152 * a.accent.greenF() + 0.0722 * a.accent.blueF();
+    a.accent_text = luma > 0.5 ? QColor("#16140f") : QColor("#ffffff");
+  }
   const Theme& t = g_theme;
 
   if (auto* fusion = QStyleFactory::create("Fusion")) app.setStyle(fusion);

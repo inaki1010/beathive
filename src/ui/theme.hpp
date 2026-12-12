@@ -31,7 +31,8 @@ struct Theme {
 };
 
 const Theme& theme();
-void apply_theme(QApplication& app, ThemeKind kind);
+// `accent` overrides the theme's own accent colour (an invalid colour keeps it).
+void apply_theme(QApplication& app, ThemeKind kind, const QColor& accent = {});
 
 QString theme_name(ThemeKind kind);
 ThemeKind theme_from_name(const QString& name);

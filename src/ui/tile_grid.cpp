@@ -6,6 +6,7 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QPainter>
+#include <cmath>
 #include <QPushButton>
 #include <QScrollBar>
 #include <QTableWidget>
@@ -22,16 +23,12 @@
 namespace bh::ui {
 
 namespace {
-constexpr int kCover = 168;
 constexpr int kPad = 10;
 constexpr int kTextHeight = 40;
-constexpr int kCellW = kCover + 2 * kPad;
-constexpr int kCellH = kCover + kTextHeight + 2 * kPad;
 constexpr int kMargin = 12;
 constexpr int kPanelGap = 10;         // space above and below the open panel (the caret lives in the top one)
 constexpr int kDetailHeader = 70;
 constexpr std::size_t kMaxVisibleRows = 10;
-constexpr int kCompactCover = 150;  // the size compact covers aim for before stretching to fit
 constexpr int kCompactGap = 4;
 }  // namespace
 
@@ -39,7 +36,7 @@ TileItem album_item(const AlbumSummary& a) {
   QString artist = a.key.album_artist.empty() ? QObject::tr("Unknown Artist") : qs(a.key.album_artist);
   if (a.year) artist += QString(" · %1").arg(*a.year);
   return {a.key.album.empty() ? QObject::tr("[Unknown Album]") : qs(a.key.album), artist,
-          qs(a.key.album_artist) + '\x1f' + qs(a.key.album), a.art};
+          qs(a.key.album_artist) + '\x1f' + qs(a.key.album), a.art, {}};
 }
 
 QString track_meta(const QString& lead, const std::vector<const Track*>& tracks) {
@@ -159,6 +156,12 @@ TileGrid::TileGrid(CoverCache& covers, DetailOf detail_of, QWidget* parent)
   viewport()->setMouseTracking(true);
   viewport()->setAutoFillBackground(false);
   verticalScrollBar()->setSingleStep(48);
+  settle_.setSingleShot(true);
+  settle_.setInterval(150);
+  connect(&settle_, &QTimer::timeout, this, [this] {
+    resizing_ = false;
+    viewport()->update();
+  });
 
   detail_ = new TileDetail(viewport());
   detail_->hide();
@@ -190,6 +193,14 @@ void TileGrid::set_compact(bool on) {
   if (expanded_ >= 0) reveal_panel();
 }
 
+void TileGrid::set_cover_size(int px) {
+  px = std::clamp(px, kMinCoverSize, kMaxCoverSize);
+  if (base_cover_ == px) return;
+  base_cover_ = px;
+  relayout();
+  if (expanded_ >= 0) reveal_panel();
+}
+
 void TileGrid::set_titles_visible(bool on) {
   if (titles_ == on) return;
   titles_ = on;
@@ -197,15 +208,15 @@ void TileGrid::set_titles_visible(bool on) {
   if (expanded_ >= 0) reveal_panel();
 }
 
-// Compact covers fill the width exactly: as many columns as fit at about kCompactCover, then
+// Compact covers fill the width exactly: as many columns as fit at about the chosen size, then
 // every cover grows to share out the slack.
 void TileGrid::update_metrics() {
   if (!compact_) {
-    cover_px_ = kCover;
+    cover_px_ = base_cover_;
     return;
   }
   const int avail = std::max(1, viewport()->width() - 2 * kCompactGap);
-  compact_columns_ = std::max(1, (avail + kCompactGap) / (kCompactCover + kCompactGap));
+  compact_columns_ = std::max(1, (avail + kCompactGap) / (base_cover_ + kCompactGap));
   cover_px_ = std::max(40, (avail - (compact_columns_ - 1) * kCompactGap) / compact_columns_);
 }
 int TileGrid::grid_left() const {
@@ -322,12 +333,15 @@ void TileGrid::paint_tile(QPainter& p, int index) {
 
   const QRect cover(cell.left() + pad(), cell.top() + pad(), cover_px_, cover_px_);
   p.fillRect(cover, t.raised);
-  const QPixmap pm = item.mosaic.size() >= 4 ? QPixmap() : covers_.get(item.art, static_cast<int>(cover_px_ * devicePixelRatioF()));
+  // Smooth scaling is costly per frame; while the grid is being resized, draw fast and repaint
+  // smoothly once it settles.
+  p.setRenderHint(QPainter::SmoothPixmapTransform, !resizing_);
+  const QPixmap pm = item.mosaic.size() >= 4 ? QPixmap() : cover_pixmap(item.art, cover_px_);
   if (item.mosaic.size() >= 4) {
     const int half = cover_px_ / 2;
     for (int k = 0; k < 4; ++k) {
       const QRect cell_rect(cover.left() + (k % 2) * half, cover.top() + (k / 2) * half, half, half);
-      const QPixmap part = covers_.get(item.mosaic[static_cast<std::size_t>(k)], static_cast<int>(half * devicePixelRatioF()));
+      const QPixmap part = cover_pixmap(item.mosaic[static_cast<std::size_t>(k)], half);
       if (part.isNull()) continue;
       // Crop to a square so every quarter is filled edge to edge.
       const QSizeF s = QSizeF(part.size());
@@ -338,9 +352,11 @@ void TileGrid::paint_tile(QPainter& p, int index) {
     const int inset = cover_px_ * 3 / 10;
     paint_glyph(p, Glyph::Note, QRectF(cover).adjusted(inset, inset, -inset, -inset), t.faint);
   } else {
-    const QSizeF logical = QSizeF(pm.size()) / pm.devicePixelRatio();  // scaled to fit; centre non-square art
-    p.drawPixmap(QRectF(cover.left() + (cover_px_ - logical.width()) / 2, cover.top() + (cover_px_ - logical.height()) / 2,
-                        logical.width(), logical.height()),
+    // Fitted into the square (the pixmap comes in a size bucket); non-square art is centred.
+    const qreal scale = static_cast<qreal>(cover_px_) / std::max(pm.width(), pm.height());
+    const QSizeF fitted = QSizeF(pm.size()) * scale;
+    p.drawPixmap(QRectF(cover.left() + (cover_px_ - fitted.width()) / 2, cover.top() + (cover_px_ - fitted.height()) / 2,
+                        fitted.width(), fitted.height()),
                  pm, QRectF(pm.rect()));
   }
   if (!roomy) paint_cover_overlay(p, cover, item, open);
@@ -388,7 +404,7 @@ void TileGrid::paint_cover_overlay(QPainter& p, const QRect& cover, const TileIt
     p.setPen(QColor(255, 255, 255, 190));
     p.drawText(sub_rect, Qt::AlignLeft | Qt::AlignVCenter, QFontMetrics(sub).elidedText(item.subtitle, Qt::ElideRight, inner));
   }
-  if (open || (hasFocus() && index == current_)) {
+  if (titles_ && (open || (hasFocus() && index == current_))) {  // without titles, the overlay alone marks it
     p.setPen(QPen(open ? t.accent : t.faint, 2));
     p.setBrush(Qt::NoBrush);
     p.drawRect(QRectF(cover).adjusted(1, 1, -1, -1));
@@ -425,7 +441,22 @@ void TileGrid::paintEvent(QPaintEvent*) {
 
 void TileGrid::resizeEvent(QResizeEvent* e) {
   QAbstractScrollArea::resizeEvent(e);
+  resizing_ = true;
+  settle_.start();
   relayout();
+}
+
+// Covers are fetched in a few fixed sizes and scaled when drawn. Compact covers change size with
+// every pixel of width, and asking the cache for each exact size would decode every visible
+// cover again on every frame of a resize.
+QPixmap TileGrid::cover_pixmap(ArtId art, int logical_px) {
+  const int want = static_cast<int>(std::ceil(logical_px * devicePixelRatioF()));
+  int bucket = 96;
+  for (int b : {96, 128, 192, 256, 384, 512, 768, 1024}) {
+    bucket = b;
+    if (b >= want) break;
+  }
+  return covers_.get(art, std::max(bucket, want > 1024 ? want : 0));
 }
 
 void TileGrid::scrollContentsBy(int, int) {

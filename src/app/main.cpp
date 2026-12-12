@@ -48,7 +48,8 @@ int main(int argc, char** argv) {
       qWarning("Cannot add %s: %s", qPrintable(folder), r.error().message.c_str());
 
   QSettings settings(QDir(dir).filePath("settings.ini"), QSettings::IniFormat);
-  bh::ui::apply_theme(app, bh::ui::theme_from_name(settings.value("view/theme", "dark").toString()));
+  bh::ui::apply_theme(app, bh::ui::theme_from_name(settings.value("view/theme", "dark").toString()),
+                      QColor(settings.value("view/accent").toString()));
   bh::ui::MainWindow window(**services, settings);
   if (cli.isSet(size)) {
     auto parts = cli.value(size).split('x');

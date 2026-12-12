@@ -12,6 +12,7 @@
 #include <tuple>
 
 #include "core/tags/tag_parse.hpp"
+#include "core/util/paths.hpp"
 #include "core/util/text.hpp"
 
 namespace bh::tags {
@@ -169,7 +170,33 @@ Result<std::optional<CoverArt>> read_cover(const std::filesystem::path& file) {
   return pick_cover(*ref.file());
 }
 
-Result<void> write_tags(const std::filesystem::path& file, const TagData& t, const std::optional<CoverArt>& cover) {
+namespace {
+Result<void> write_in_place(const std::filesystem::path& file, const TagData& t, const std::optional<CoverArt>& cover);
+}
+
+Result<void> write_tags(const std::filesystem::path& file, const TagData& t, const std::optional<CoverArt>& cover,
+                        bool replace_whole_file) {
+  if (!replace_whole_file) return write_in_place(file, t, cover);
+  // Same folder (so the rename stays on one filesystem), hidden, same extension (TagLib picks the
+  // format by it).
+  auto tmp = file.parent_path() / path_from_utf8("." + to_utf8(file.stem()) + ".beathive-tmp" + to_utf8(file.extension()));
+  std::error_code ec;
+  std::filesystem::copy_file(file, tmp, std::filesystem::copy_options::overwrite_existing, ec);
+  if (ec) return write_in_place(file, t, cover);  // e.g. no room for a copy
+  if (auto r = write_in_place(tmp, t, cover); !r) {
+    std::filesystem::remove(tmp, ec);
+    return r;
+  }
+  std::filesystem::rename(tmp, file, ec);
+  if (ec) {
+    std::filesystem::remove(tmp, ec);
+    return write_in_place(file, t, cover);
+  }
+  return {};
+}
+
+namespace {
+Result<void> write_in_place(const std::filesystem::path& file, const TagData& t, const std::optional<CoverArt>& cover) {
   TagLib::FileRef ref(file.c_str());
   if (ref.isNull() || !ref.file()->isValid())
     return std::unexpected(Error{ErrorCode::Unsupported, "unreadable or unsupported audio file"});
@@ -208,5 +235,6 @@ Result<void> write_tags(const std::filesystem::path& file, const TagData& t, con
   if (!ref.save()) return std::unexpected(Error{ErrorCode::Io, "could not save tags (read-only file?)"});
   return {};
 }
+}  // namespace
 
 }  // namespace bh::tags

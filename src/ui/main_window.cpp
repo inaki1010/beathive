@@ -846,6 +846,18 @@ void MainWindow::move_queue_rows(const std::vector<int>& rows, int before) {
   }
 }
 
+std::unordered_set<std::int64_t> MainWindow::tracks_in_playback() const {
+  std::unordered_set<std::int64_t> busy;
+  const auto snap = app_.controller.snapshot();
+  if (!snap.now_playing) return busy;
+  for (std::size_t i = 0; i < snap.entries.size(); ++i)
+    if (snap.entries[i].entry_id == *snap.now_playing) {
+      busy.insert(snap.entries[i].track.value);
+      busy.insert(snap.entries[(i + 1) % snap.entries.size()].track.value);  // decoded ahead (gapless)
+    }
+  return busy;
+}
+
 void MainWindow::install_update() {
   update_button_->setEnabled(false);
   update_button_->setText(tr("Installing…"));
@@ -1933,12 +1945,15 @@ void MainWindow::edit_metadata(const std::vector<TrackId>& ids, bool album) {
     cover_id = *art;
     tags.has_embedded_art = true;
   }
+  // The song playing and the one decoded ahead of it are open in the player: give those a whole new
+  // file instead of rewriting them under the decoder (which skips or crackles when the tag resizes).
+  const auto busy = tracks_in_playback();
   int saved = 0;
   for (TrackId id : ids) {
     const Track* trk=cache_.get(id); if(!trk) continue;
     TagData write = tags;
     if(album) { write.title=trk->tags.title; write.composers=trk->tags.composers; write.comment=trk->tags.comment; write.track_no=trk->tags.track_no; write.track_total=trk->tags.track_total; write.disc_no=trk->tags.disc_no; write.disc_total=trk->tags.disc_total; }
-    auto result=tags::write_tags(trk->file.path,write,cover);
+    auto result = tags::write_tags(trk->file.path, write, cover, busy.contains(id.value));
     if (!result) {
       QMessageBox::critical(this, tr("Save failed"), tr("Could not write metadata for %1: %2").arg(from_path(trk->file.path.filename()), qs(result.error().message)));
       break;
@@ -2023,10 +2038,11 @@ void MainWindow::fix_featured_artists_dialog(std::vector<TrackId> ids) {
   connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
   if (dialog.exec() != QDialog::Accepted) return;
 
+  const auto busy = tracks_in_playback();
   int saved = 0;
   QStringList failed;
   for (const auto& c : changes) {
-    auto written = tags::write_tags(c.track.file.path, c.fixed, std::nullopt);
+    auto written = tags::write_tags(c.track.file.path, c.fixed, std::nullopt, busy.contains(c.track.id.value));
     auto updated = written ? repo.update_tags(c.track.id, c.fixed) : Result<void>{};
     if (!written || !updated) {
       failed << QStringLiteral("%1: %2").arg(from_path(c.track.file.path.filename()),

@@ -141,3 +141,24 @@ TEST_CASE("semicolon-separated values in one frame are split") {
   REQUIRE(write_tags(f, t));
   CHECK((*read_tags(f)).tags.genres == std::vector<std::string>{"Rock", "Pop"});
 }
+
+TEST_CASE("replacing the whole file leaves a reader that has it open undisturbed") {
+  TempDir d("tags_replace");
+  auto f = copy_fixture("sine.flac", d.path / "playing.flac");
+  std::ifstream original_bytes(f, std::ios::binary);
+  const std::string before((std::istreambuf_iterator<char>(original_bytes)), {});
+
+  std::ifstream player(f, std::ios::binary);  // stands in for the decoder
+  TagData t = (*read_tags(f)).tags;
+  t.title = "A much longer title that makes the tag block grow " + std::string(3000, 'x');
+  REQUIRE(write_tags(f, t, std::nullopt, /*replace_whole_file=*/true));
+
+  CHECK((*read_tags(f)).tags.title == t.title);  // the path has the new tags
+#ifndef _WIN32
+  const std::string seen((std::istreambuf_iterator<char>(player)), {});
+  CHECK(seen == before);  // while the open file still reads exactly as before
+#endif
+  std::size_t leftovers = 0;
+  for (const auto& e : std::filesystem::directory_iterator(d.path)) leftovers += e.path().filename() != "playing.flac";
+  CHECK(leftovers == 0);  // no temporary copy left behind
+}

@@ -12,6 +12,7 @@
 #include <QTableView>
 #include <QTimer>
 #include <memory>
+#include <unordered_set>
 
 #include "ui/app_services.hpp"
 #include "ui/cover_cache.hpp"
@@ -102,6 +103,8 @@ class MainWindow : public QMainWindow {
   void set_loved(const std::vector<TrackId>& ids, bool loved);
   void set_rating(TrackId id, int stars);
   void install_update();
+  // Tracks the player has open: the one playing and the one decoded ahead of it.
+  std::unordered_set<std::int64_t> tracks_in_playback() const;
   void move_queue_rows(const std::vector<int>& rows, int before);  // saves, and mirrors to Last.fm
   // Playlists.
   void reload_playlists();

@@ -8,7 +8,7 @@ namespace bh::ui {
 
 ViewSelector::ViewSelector(QWidget* parent) : QWidget(parent) {
   setObjectName("view_selector");
-  setMinimumWidth(440);
+  setMinimumWidth(560);
   setAttribute(Qt::WA_StyledBackground);
   auto* lay = new QHBoxLayout(this);
   lay->setContentsMargins(3, 3, 3, 3);
@@ -19,6 +19,7 @@ ViewSelector::ViewSelector(QWidget* parent) : QWidget(parent) {
       {ViewMode::Tracks, tr("Tracks")},
       {ViewMode::AlbumTracks, tr("Album && Tracks")},
       {ViewMode::Covers, tr("Album Covers")},
+      {ViewMode::Genres, tr("Genres")},
   };
   for (auto& [mode, label] : views) {
     auto* b = new QPushButton(label, this);

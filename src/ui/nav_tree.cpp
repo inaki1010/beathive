@@ -22,7 +22,7 @@ NavTree::NavTree(QWidget* parent) : QTreeWidget(parent) {
   setRootIsDecorated(false);
   setEditTriggers(NoEditTriggers);
   setFrameShape(QFrame::NoFrame);
-  setIconSize({18, 18});
+  setIconSize({42, 42});
   setMouseTracking(true);
   setFocusPolicy(Qt::NoFocus);
 
@@ -71,7 +71,7 @@ std::optional<std::string> NavTree::current_artist() const {
   return std::nullopt;
 }
 
-void NavTree::set_artists(const std::vector<ArtistSummary>& artists) {
+void NavTree::set_artists(const std::vector<ArtistSummary>& artists, const std::map<std::string, QIcon>& icons) {
   const auto keep = current_artist();
   QSignalBlocker block(this);
   setUpdatesEnabled(false);
@@ -80,6 +80,8 @@ void NavTree::set_artists(const std::vector<ArtistSummary>& artists) {
   for (const auto& a : artists) {
     auto* it = new QTreeWidgetItem(artists_header_, QStringList(a.name.empty() ? tr("[Unknown Artist]") : qs(a.name)));
     it->setData(0, kArtistRole, qs(a.name));
+    if (auto icon = icons.find(a.name); icon != icons.end()) it->setIcon(0, icon->second);
+    it->setSizeHint(0, QSize(0, 58));
     it->setToolTip(0, tr("%1 albums · %2 tracks").arg(a.album_count).arg(a.track_count));
     if (keep && *keep == a.name) reselect = it;
   }

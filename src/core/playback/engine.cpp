@@ -118,6 +118,16 @@ std::optional<PositionInfo> Engine::position() const {
   return PositionInfo{s.item, s.offset + frames_to_ms(into, format_.sample_rate), s.duration};
 }
 
+int Engine::recent_samples(std::span<float> out) const {
+  std::fill(out.begin(), out.end(), 0.0f);
+  const std::uint64_t end = scope_written_.load(std::memory_order_acquire);
+  const auto n = static_cast<std::size_t>(std::min<std::uint64_t>({out.size(), kScopeSize, end}));
+  const std::uint64_t first = end - n;
+  for (std::size_t i = 0; i < n; ++i)
+    out[out.size() - n + i] = scope_[(first + i) % kScopeSize].load(std::memory_order_relaxed);
+  return scope_rate_.load(std::memory_order_relaxed);
+}
+
 std::size_t Engine::buffered_frames() const {
   std::lock_guard lk(mu_);
   return ring_ && format_.channels > 0 ? ring_->read_available() / static_cast<std::size_t>(format_.channels) : 0;
@@ -150,11 +160,20 @@ void Engine::render(float* out, std::size_t frames) {
   // (Interpolated per sample rather than accumulated, so the end point is exact.)
   const float g0 = gain_, f0 = fade_;
   const float inv = 1.0f / static_cast<float>(frames);
+  const float inv_ch = 1.0f / static_cast<float>(ch);
+  std::uint64_t scope_at = scope_written_.load(std::memory_order_relaxed);
   for (std::size_t i = 0; i < frames; ++i) {
     const float t = static_cast<float>(i + 1) * inv;
-    const float k = (g0 + (gain_target - g0) * t) * (f0 + (fade_target - f0) * t);
-    for (std::size_t c = 0; c < ch; ++c) out[i * ch + c] *= k;
+    const float fade = f0 + (fade_target - f0) * t;
+    const float k = (g0 + (gain_target - g0) * t) * fade;
+    float mono = 0.0f;
+    for (std::size_t c = 0; c < ch; ++c) {
+      mono += out[i * ch + c];
+      out[i * ch + c] *= k;
+    }
+    scope_[scope_at++ % kScopeSize].store(mono * inv_ch * fade, std::memory_order_relaxed);
   }
+  scope_written_.store(scope_at, std::memory_order_release);
   gain_ = gain_target;
   fade_ = fade_target;
 
@@ -249,6 +268,7 @@ bool Engine::ensure_output() {
   {
     std::lock_guard lk(mu_);
     format_ = *fmt;
+    scope_rate_.store(fmt->sample_rate, std::memory_order_relaxed);
     ring_ = std::make_unique<SpscRing>(static_cast<std::size_t>(fmt->sample_rate) *
                                        static_cast<std::size_t>(fmt->channels) *
                                        static_cast<std::size_t>(buffer_ms_.count()) / 1000);

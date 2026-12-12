@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -7,6 +8,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <thread>
 #include <vector>
 
@@ -85,6 +87,11 @@ class Engine {
   PlayState state() const { return state_.load(); }
   std::optional<PositionInfo> position() const;  // nullopt when stopped
   std::size_t buffered_frames() const;           // decoded but not yet played (diagnostics / tests)
+  // Copies the most recently rendered audio (a mono mix, before volume) into `out`, oldest first,
+  // zero-padding when less has played. Returns its sample rate, or 0 before any output opened.
+  // Lock-free; for visualizers.
+  int recent_samples(std::span<float> out) const;
+  static constexpr std::size_t kScopeSize = 4096;
   std::vector<AudioDeviceInfo> devices() { return output_->devices(); }
 
  private:
@@ -141,6 +148,9 @@ class Engine {
   std::atomic<std::uint64_t> played_{0};   // frames consumed by the device (incl. discarded)
   std::atomic_flag busy_ = ATOMIC_FLAG_INIT;  // held by the callback, or by flush_output()
   std::unique_ptr<SpscRing> ring_;
+  std::array<std::atomic<float>, kScopeSize> scope_{};  // written by the callback, read by anyone
+  std::atomic<std::uint64_t> scope_written_{0};
+  std::atomic<int> scope_rate_{0};
   AudioFormat format_{};
   float gain_ = 1.0f;  // callback-owned ramp state
   float fade_ = 1.0f;

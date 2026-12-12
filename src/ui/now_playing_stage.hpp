@@ -48,12 +48,16 @@ class NowPlayingStage : public QWidget {
 
  signals:
   void fullscreenRequested(bool fullscreen);
+  void seekRequested(std::chrono::milliseconds position);  // a lyric line was clicked
 
  protected:
   void paintEvent(QPaintEvent*) override;
   void showEvent(QShowEvent*) override;
   void hideEvent(QHideEvent*) override;
   void resizeEvent(QResizeEvent*) override;
+  void mousePressEvent(QMouseEvent* event) override;
+  void mouseMoveEvent(QMouseEvent* event) override;
+  void leaveEvent(QEvent*) override;
 
  private:
   void advance();
@@ -62,6 +66,7 @@ class NowPlayingStage : public QWidget {
   QRect spectrum_area() const;
   void layout_lyrics();
   double lyric_target() const;
+  int line_at(QPoint pos) const;  // the lyric line drawn under `pos`, or -1
   void paint_background(QPainter& p);
   void paint_lyrics(QPainter& p, const QRect& area);
   void paint_spectrum(QPainter& p, const QRect& area);
@@ -88,6 +93,7 @@ class NowPlayingStage : public QWidget {
   QSize lyric_layout_size_;
   double scroll_ = 0;  // eased lyric position, in layout pixels
   bool snap_scroll_ = true;
+  int hovered_line_ = -1;
   AudioTap tap_;
   SpectrumAnalyzer spectrum_;
   std::vector<float> samples_;

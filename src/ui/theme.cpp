@@ -69,7 +69,7 @@ QListWidget::item:selected:!active { background: @tint@; color: @text@; }
 #now_playing, #queue_box { background: @panel@; }
 #stage_title { color: #ffffff; font-size: 24px; font-weight: 700; background: transparent; }
 #stage_artist { color: rgba(255, 255, 255, 0.68); font-size: 15px; background: transparent; }
-#stage_status { color: rgba(255, 255, 255, 0.55); background: transparent; }
+#stage_status { color: rgba(255, 255, 255, 0.5); font-size: 12px; background: transparent; }
 #stage_cover { background: transparent; }
 #empty_state { background: @base@; }
 #queue_head { background: @panel@; border-top: 1px solid @border@; }

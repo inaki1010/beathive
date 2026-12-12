@@ -2,7 +2,7 @@
 
 A music library manager and player for Linux and Windows, written in C++23 with Qt 6. Built for large local collections, inspired by MusicBee.
 
-![BeatHive, dark theme, Album Covers view](docs/screenshot-dark.png)
+![BeatHive, dark theme, Album Covers view](docs/screenshot-covers-dark.png)
 
 Status: early development (v0.1.x). [SPEC.md](SPEC.md) has the roadmap.
 
@@ -52,7 +52,7 @@ An artist sidebar (F8) and filter browser (F7) narrow any view. Ctrl+F searches 
 ### Personalize
 **View ▸ Personalize…** (Ctrl+,): dark/light theme, accent colour (presets or any custom colour), cover size, compact grid, titles under covers, Library shortcuts in the sidebar, and Now Playing layout and fullscreen controls. Changes apply live.
 
-![BeatHive, light theme, Album & Tracks view](docs/screenshot-light.png)
+![BeatHive, light theme, Album & Tracks view](docs/screenshot-albums-light.png)
 
 ### Not yet
 Playlists UI, equalizer, ReplayGain, live folder watching.

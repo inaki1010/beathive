@@ -549,11 +549,6 @@ void MainWindow::build_menus() {
   tools->addAction(tr("Fix Featured Artists…"), this, [this] { fix_featured_artists_dialog({}); });
 
   auto* view = menuBar()->addMenu(tr("&View"));
-  shortcuts_action_ = view->addAction(tr("Show Library Shortcuts"));
-  shortcuts_action_->setCheckable(true);
-  shortcuts_action_->setChecked(true);
-  connect(shortcuts_action_, &QAction::toggled, this, [this](bool on) { nav_->set_library_shortcuts_visible(on); });
-  view->addSeparator();
   filter_action_ = view->addAction(tr("&Filter Browser"));
   filter_action_->setCheckable(true);
   filter_action_->setChecked(true);
@@ -598,34 +593,8 @@ void MainWindow::build_menus() {
   connect(genres_view_action_, &QAction::triggered, this, [this] { view_selector_->set_mode(ViewMode::Genres); });
   connect(now_playing_view_action_, &QAction::triggered, this, [this] { view_selector_->set_mode(ViewMode::NowPlaying); });
   view->addSeparator();
-  compact_covers_action_ = view->addAction(tr("&Compact Album Covers"));
-  compact_covers_action_->setCheckable(true);
-  cover_titles_action_ = view->addAction(tr("Album &Titles Under Covers"));
-  cover_titles_action_->setCheckable(true);
-  cover_titles_action_->setChecked(true);
-  connect(compact_covers_action_, &QAction::toggled, this, [this](bool on) {
-    albums_grid_->set_compact(on);
-    genres_view_->albums_grid()->set_compact(on);
-  });
-  connect(cover_titles_action_, &QAction::toggled, this, [this](bool on) {
-    albums_grid_->set_titles_visible(on);
-    genres_view_->albums_grid()->set_titles_visible(on);
-  });
-  view->addSeparator();
-  auto* themes = view->addMenu(tr("&Theme"));
-  auto* group = new QActionGroup(this);
-  const ThemeKind current = theme_from_name(settings_.value("view/theme", "dark").toString());
-  for (auto kind : {ThemeKind::Dark, ThemeKind::Light}) {
-    auto* a = themes->addAction(kind == ThemeKind::Dark ? tr("&Dark") : tr("&Light"));
-    a->setCheckable(true);
-    a->setChecked(kind == current);
-    group->addAction(a);
-    connect(a, &QAction::triggered, this, [this, kind] {
-      apply_theme(*qApp, kind);
-      settings_.setValue("view/theme", theme_name(kind));
-      sync_playback();  // cover placeholders and icons pick up the new colours
-    });
-  }
+  auto* personalize = view->addAction(tr("&Personalize…"), QKeySequence(Qt::CTRL | Qt::Key_Comma), this, &MainWindow::personalize_dialog);
+  personalize->setMenuRole(QAction::PreferencesRole);
   view->addSeparator();
   view->addAction(tr("&Search"), QKeySequence::Find, this, [this] {
     search_->setFocus();
@@ -649,6 +618,46 @@ void MainWindow::build_menus() {
                        tr("<b>BeatHive</b> 0.1<br>A music library manager and player.<br><br>"
                           "Development build."));
   });
+}
+
+Personalization MainWindow::personalization() const {
+  Personalization p = prefs_;
+  // The stage has its own buttons for these, so it is the source of truth.
+  p.stage_album_layout = now_playing_stage_->layout() == NowPlayingStage::Layout::Album;
+  p.stage_controls = now_playing_stage_->controls_enabled();
+  return p;
+}
+
+void MainWindow::apply_personalization(const Personalization& p, bool theme_too) {
+  const bool theme_changed = p.theme != prefs_.theme || p.accent != prefs_.accent;
+  prefs_ = p;
+  if (theme_too && theme_changed) {
+    apply_theme(*qApp, p.theme, p.accent);
+    sync_playback();  // cover placeholders and icons pick up the new colours
+  }
+  for (TileGrid* grid : {albums_grid_, genres_view_->albums_grid(), genres_view_->genres_grid()}) grid->set_cover_size(p.cover_size);
+  for (TileGrid* grid : {albums_grid_, genres_view_->albums_grid()}) {
+    grid->set_compact(p.compact_covers);
+    grid->set_titles_visible(p.cover_titles);
+  }
+  nav_->set_library_shortcuts_visible(p.library_shortcuts);
+  now_playing_stage_->set_layout(p.stage_album_layout ? NowPlayingStage::Layout::Album : NowPlayingStage::Layout::Lyrics);
+  now_playing_stage_->set_controls_enabled(p.stage_controls);
+}
+
+void MainWindow::personalize_dialog() {
+  if (personalize_) {
+    personalize_->raise();
+    personalize_->activateWindow();
+    return;
+  }
+  personalize_ = new PersonalizeDialog(personalization(), this);
+  personalize_->setAttribute(Qt::WA_DeleteOnClose);
+  connect(personalize_, &PersonalizeDialog::changed, this, [this](const Personalization& p) {
+    apply_personalization(p, true);
+    save_settings();
+  });
+  personalize_->show();
 }
 
 void MainWindow::lastfm_settings_dialog() {
@@ -725,12 +734,20 @@ void MainWindow::restore_settings() {
   transport_->set_volume_percent(vol);
   app_.engine.set_volume(slider_to_gain(vol));
   filter_action_->setChecked(settings_.value("view/filter_browser", true).toBool());
-  shortcuts_action_->setChecked(settings_.value("view/library_shortcuts", true).toBool());
-  compact_covers_action_->setChecked(settings_.value("view/compact_covers", false).toBool());
-  cover_titles_action_->setChecked(settings_.value("view/cover_titles", true).toBool());
-  now_playing_stage_->set_layout(settings_.value("view/stage_layout").toString() == "album" ? NowPlayingStage::Layout::Album
-                                                                                          : NowPlayingStage::Layout::Lyrics);
-  now_playing_stage_->set_controls_enabled(settings_.value("view/stage_controls", true).toBool());
+  {
+    Personalization p;
+    p.theme = theme_from_name(settings_.value("view/theme", "dark").toString());
+    p.accent = QColor(settings_.value("view/accent").toString());
+    p.cover_size = settings_.value("view/cover_size", TileGrid::kDefaultCoverSize).toInt();
+    p.compact_covers = settings_.value("view/compact_covers", false).toBool();
+    p.cover_titles = settings_.value("view/cover_titles", true).toBool();
+    p.library_shortcuts = settings_.value("view/library_shortcuts", true).toBool();
+    p.stage_album_layout = settings_.value("view/stage_layout").toString() == "album";
+    p.stage_controls = settings_.value("view/stage_controls", true).toBool();
+    prefs_.theme = p.theme;  // main() already applied the theme and accent
+    prefs_.accent = p.accent;
+    apply_personalization(p, /*theme_too=*/false);
+  }
   side_action_->setChecked(settings_.value("view/side_panel", true).toBool());
   filter_->hide();  // no longer part of the layout; it only feeds filters, so it must never draw
   {
@@ -747,11 +764,17 @@ void MainWindow::save_settings() {
   settings_.setValue("table/header", table_->horizontalHeader()->saveState());
   settings_.setValue("playback/volume", transport_->volume_percent());
   settings_.setValue("view/filter_browser", filter_action_->isChecked());
-  settings_.setValue("view/library_shortcuts", shortcuts_action_->isChecked());
-  settings_.setValue("view/compact_covers", compact_covers_action_->isChecked());
-  settings_.setValue("view/cover_titles", cover_titles_action_->isChecked());
-  settings_.setValue("view/stage_layout", now_playing_stage_->layout() == NowPlayingStage::Layout::Album ? "album" : "lyrics");
-  settings_.setValue("view/stage_controls", now_playing_stage_->controls_enabled());
+  {
+    const Personalization p = personalization();
+    settings_.setValue("view/theme", theme_name(p.theme));
+    settings_.setValue("view/accent", p.accent.isValid() ? p.accent.name() : QString());
+    settings_.setValue("view/cover_size", p.cover_size);
+    settings_.setValue("view/compact_covers", p.compact_covers);
+    settings_.setValue("view/cover_titles", p.cover_titles);
+    settings_.setValue("view/library_shortcuts", p.library_shortcuts);
+    settings_.setValue("view/stage_layout", p.stage_album_layout ? "album" : "lyrics");
+    settings_.setValue("view/stage_controls", p.stage_controls);
+  }
   settings_.setValue("view/side_panel", side_action_->isChecked());
   settings_.setValue("view/mode", view_selector_->mode() == ViewMode::AlbumTracks ? "album_tracks"
                                   : view_selector_->mode() == ViewMode::Covers    ? "covers"
@@ -1020,6 +1043,7 @@ void MainWindow::show_tile_menu(const std::vector<TrackId>& ids, int row, const 
   menu.addSeparator();
   const auto lyrics = add_lyrics_actions(menu, picked_ids);
   auto* picked = menu.exec(global);
+  if (!picked) return;  // dismissed (edit_song is null for a whole album, so it would match)
   handle_lyrics_action(picked, lyrics, picked_ids);
   if (picked == play) play_ids(ids, one ? row : 0);
   else if (picked == next) app_.controller.play_next(picked_ids);

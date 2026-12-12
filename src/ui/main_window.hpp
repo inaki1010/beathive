@@ -3,6 +3,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMainWindow>
+#include <QPointer>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QSettings>
@@ -28,6 +29,7 @@
 #include "ui/nav_tree.hpp"
 #include "ui/now_playing_panel.hpp"
 #include "ui/now_playing_stage.hpp"
+#include "ui/personalize_dialog.hpp"
 #include "ui/playback_bridge.hpp"
 #include "ui/queue_model.hpp"
 #include "ui/tile_grid.hpp"
@@ -91,6 +93,9 @@ class MainWindow : public QMainWindow {
   // Previews and applies fix_featured_artists() to `ids` (empty = the whole library).
   void fix_featured_artists_dialog(std::vector<TrackId> ids);
   void lastfm_settings_dialog();
+  void personalize_dialog();
+  Personalization personalization() const;  // what is in effect now
+  void apply_personalization(const Personalization& p, bool theme_too);
   void show_header_menu(const QPoint& pos);
   void add_folder_dialog();
   void on_scan_finished(int added, int updated, int missing, int errors, bool cancelled);
@@ -136,7 +141,9 @@ class MainWindow : public QMainWindow {
   QLabel* status_label_;
   QProgressBar* progress_;
   QSplitter* main_split_;
-  QAction *filter_action_, *side_action_, *shortcuts_action_, *compact_covers_action_, *cover_titles_action_;
+  QAction *filter_action_, *side_action_;
+  Personalization prefs_;
+  QPointer<PersonalizeDialog> personalize_;
 
   QTimer reload_timer_, search_timer_, tick_;
   SortField sort_field_ = SortField::Artist;

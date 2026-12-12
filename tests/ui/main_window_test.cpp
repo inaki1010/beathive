@@ -4,6 +4,8 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QCheckBox>
+#include <QSlider>
 #include <QTimer>
 #include <QTreeWidget>
 #include <functional>
@@ -23,6 +25,7 @@
 #include "ui/album_tracks_view.hpp"
 #include "ui/nav_tree.hpp"
 #include "ui/now_playing_stage.hpp"
+#include "ui/personalize_dialog.hpp"
 #include "ui/tile_grid.hpp"
 #include "ui/item_roles.hpp"
 #include "ui/main_window.hpp"
@@ -337,6 +340,59 @@ TEST_CASE("ui: picking from the sidebar while in now playing returns to the last
   selector->set_mode(ViewMode::NowPlaying);
   nav->select(NavSource::RecentlyAdded);
   CHECK(selector->mode() == ViewMode::Covers);
+}
+
+TEST_CASE("ui: the personalize window applies changes live and remembers them") {
+  App app;
+  auto* grid = app.window->findChild<TileGrid*>("album_grid");
+  REQUIRE(grid);
+  PersonalizeDialog* dialog = nullptr;
+  for (auto* a : app.window->findChildren<QAction*>())
+    if (a->text() == "&Personalize…") a->trigger();
+  REQUIRE(wait_until([&] { return (dialog = app.window->findChild<PersonalizeDialog*>()) != nullptr; }));
+
+  dialog->findChild<QSlider*>()->setValue(220);
+  CHECK(grid->cover_size() == 220);
+  for (auto* box : dialog->findChildren<QCheckBox*>())
+    if (box->text().startsWith("Compact")) box->setChecked(true);
+  CHECK(grid->compact());
+  CHECK(app.settings->value("view/cover_size").toInt() == 220);
+  CHECK(app.settings->value("view/compact_covers").toBool());
+
+  const auto swatches = dialog->findChildren<QAbstractButton*>();
+  QAbstractButton* blue = nullptr;
+  for (auto* b : swatches)
+    if (b->toolTip() == "Blue") blue = b;
+  REQUIRE(blue);
+  blue->click();
+  CHECK(theme().accent == QColor("#5a9cf0"));
+  for (auto* b : dialog->findChildren<QPushButton*>())
+    if (b->text() == "Reset to Defaults") b->click();
+  CHECK(grid->cover_size() == TileGrid::kDefaultCoverSize);
+  CHECK(!grid->compact());
+  CHECK(theme().accent == Theme::dark().accent);
+  dialog->close();
+}
+
+TEST_CASE("ui: dismissing an album's context menu does nothing") {
+  App app;
+  auto* selector = app.window->findChild<ViewSelector*>("view_selector");
+  auto* grid = app.window->findChild<TileGrid*>("album_grid");
+  REQUIRE(selector);
+  REQUIRE(grid);
+  selector->set_mode(ViewMode::Covers);
+  REQUIRE(wait_until([&] { return grid->count() == 1; }));
+  bool dialog_opened = false;
+  when_shown<QMenu>([&](QMenu* menu) {
+    when_shown<QDialog>([&](QDialog* d) {  // the bug opened the metadata editor here
+      dialog_opened = true;
+      d->reject();
+    });
+    menu->close();  // clicking outside the menu
+  });
+  emit grid->context_requested(0, grid->mapToGlobal(QPoint(20, 20)));
+  QTest::qWait(200);
+  CHECK(!dialog_opened);
 }
 
 TEST_CASE("ui: the album and tracks view shows every track of each album") {

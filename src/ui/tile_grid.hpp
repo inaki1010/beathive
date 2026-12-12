@@ -1,5 +1,6 @@
 #pragma once
 #include <QAbstractScrollArea>
+#include <QTimer>
 #include <functional>
 #include <vector>
 
@@ -74,6 +75,10 @@ class TileGrid : public QAbstractScrollArea {
   // Compact: covers packed with a hairline gap and stretched to fill the width.
   void set_compact(bool on);
   bool compact() const { return compact_; }
+  // How big covers are (compact covers aim for this size, then stretch to fill the width).
+  static constexpr int kMinCoverSize = 100, kMaxCoverSize = 280, kDefaultCoverSize = 168;
+  void set_cover_size(int px);
+  int cover_size() const { return base_cover_; }
   // Without titles, a cover's title shows over it while hovered.
   void set_titles_visible(bool on);
   bool titles_visible() const { return titles_; }
@@ -102,6 +107,7 @@ class TileGrid : public QAbstractScrollArea {
   int cell_w() const;
   int cell_h() const;
   void update_metrics();
+  QPixmap cover_pixmap(ArtId art, int logical_px);
   void paint_cover_overlay(QPainter& p, const QRect& cover, const TileItem& item, bool open);
   int grid_left() const;
   int row_count() const;
@@ -126,8 +132,11 @@ class TileGrid : public QAbstractScrollArea {
   int hover_ = -1;
   bool expandable_ = true;
   bool compact_ = false;
+  bool resizing_ = false;  // a resize is in progress: cheaper cover scaling until it settles
+  QTimer settle_;
   bool titles_ = true;
-  int cover_px_ = 168;
+  int base_cover_ = kDefaultCoverSize;
+  int cover_px_ = kDefaultCoverSize;
   int compact_columns_ = 1;
 };
 

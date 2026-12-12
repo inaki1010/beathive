@@ -7,7 +7,7 @@ namespace bh::ui {
 
 // The ways the centre pane can show the library. Add an entry here and in view_selector.cpp
 // to get another button.
-enum class ViewMode { Tracks, AlbumTracks, Covers, Genres };
+enum class ViewMode { Tracks, AlbumTracks, Covers, Genres, NowPlaying };
 
 // A segmented control for choosing the library view.
 class ViewSelector : public QWidget {

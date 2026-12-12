@@ -1,7 +1,10 @@
 #include "ui/nav_tree.hpp"
 
 #include <QHeaderView>
+#include <QLabel>
+#include <QResizeEvent>
 #include <QStyle>
+#include <QVBoxLayout>
 
 #include "ui/glyphs.hpp"
 #include "ui/qt_util.hpp"
@@ -10,9 +13,10 @@
 namespace bh::ui {
 
 namespace {
-constexpr int kSourceRole = Qt::UserRole + 1;
-constexpr int kGlyphRole = Qt::UserRole + 2;
 constexpr int kArtistRole = Qt::UserRole + 3;  // the artist name (may be empty: untagged)
+constexpr int kShortcutsHeight = 142;
+constexpr NavSource kSources[] = {NavSource::AllMusic, NavSource::RecentlyAdded, NavSource::RecentlyPlayed};
+constexpr Glyph kSourceGlyphs[] = {Glyph::Note, Glyph::PlusCircle, Glyph::Clock};
 }
 
 NavTree::NavTree(QWidget* parent) : QTreeWidget(parent) {
@@ -39,31 +43,44 @@ NavTree::NavTree(QWidget* parent) : QTreeWidget(parent) {
   };
   artists_header_ = section(tr("ARTISTS"));
   artists_header_->setExpanded(true);
-  auto* library = section(tr("LIBRARY"));
-
-  auto add = [&](const QString& text, NavSource s, Glyph glyph) {
-    auto* it = new QTreeWidgetItem(library, QStringList(text));
-    it->setData(0, kSourceRole, static_cast<int>(s));
-    it->setData(0, kGlyphRole, static_cast<int>(glyph));
-    it->setSizeHint(0, QSize(0, 42));
-  };
-  add(tr("All Music"), NavSource::AllMusic, Glyph::Note);
-  add(tr("Recently Added"), NavSource::RecentlyAdded, Glyph::PlusCircle);
-  add(tr("Recently Played"), NavSource::RecentlyPlayed, Glyph::Clock);
-  library->setExpanded(true);
+  setViewportMargins(0, 0, 0, kShortcutsHeight);
+  shortcuts_panel_ = new QWidget(this);
+  shortcuts_panel_->setObjectName("nav_shortcuts");
+  shortcuts_panel_->setAttribute(Qt::WA_StyledBackground);
+  auto* shortcuts_layout = new QVBoxLayout(shortcuts_panel_);
+  shortcuts_layout->setContentsMargins(10, 8, 10, 9);
+  shortcuts_layout->setSpacing(2);
+  auto* library_title = new QLabel(tr("LIBRARY"), shortcuts_panel_);
+  library_title->setObjectName("section_title");
+  shortcuts_layout->addWidget(library_title);
+  const QString source_names[] = {tr("All Music"), tr("Recently Added"), tr("Recently Played")};
+  for (int i = 0; i < 3; ++i) {
+    auto* button = source_buttons_[i] = new QPushButton(source_names[i], shortcuts_panel_);
+    button->setObjectName("nav_shortcut");
+    button->setIconSize({16, 16});
+    button->setCheckable(true);
+    button->setCursor(Qt::PointingHandCursor);
+    button->setMinimumHeight(30);
+    shortcuts_layout->addWidget(button);
+    connect(button, &QPushButton::clicked, this, [this, source = kSources[i]] { select(source); });
+  }
+  shortcuts_layout->addStretch(1);
+  shortcuts_panel_->setGeometry(0, height() - kShortcutsHeight, width(), kShortcutsHeight);
   refresh_icons();
   connect(&ThemeNotifier::instance(), &ThemeNotifier::changed, this, &NavTree::refresh_icons);
 
   connect(this, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem* cur) {
-    if (cur && cur->parent()) emit selectionChanged();  // section headers aren't selectable
+    if (cur && cur->parent()) {
+      source_ = NavSource::AllMusic;
+      for (auto* button : source_buttons_) button->setChecked(false);
+      emit selectionChanged();
+    }
   });
   select(NavSource::AllMusic);
 }
 
 NavSource NavTree::current_source() const {
-  auto* it = currentItem();
-  return it && it->data(0, kSourceRole).isValid() ? static_cast<NavSource>(it->data(0, kSourceRole).toInt())
-                                                  : NavSource::AllMusic;
+  return current_artist() ? NavSource::AllMusic : source_;
 }
 
 std::optional<std::string> NavTree::current_artist() const {
@@ -95,9 +112,28 @@ void NavTree::set_artists(const std::vector<ArtistSummary>& artists, const std::
 }
 
 void NavTree::select(NavSource s) {
-  for (QTreeWidgetItemIterator it(this); *it; ++it)
-    if ((*it)->data(0, kSourceRole).isValid() && (*it)->data(0, kSourceRole).toInt() == static_cast<int>(s))
-      setCurrentItem(*it);
+  const bool changed = current_artist().has_value() || source_ != s;
+  source_ = s;
+  {
+    QSignalBlocker block(this);
+    setCurrentItem(nullptr);
+    clearSelection();
+  }
+  for (int i = 0; i < 3; ++i) source_buttons_[i]->setChecked(kSources[i] == s);
+  if (changed) emit selectionChanged();
+}
+
+void NavTree::set_library_shortcuts_visible(bool visible) {
+  if (shortcuts_visible_ == visible) return;
+  shortcuts_visible_ = visible;
+  shortcuts_panel_->setVisible(visible);
+  setViewportMargins(0, 0, 0, visible ? kShortcutsHeight : 0);
+  resizeEvent(nullptr);
+}
+
+void NavTree::resizeEvent(QResizeEvent* e) {
+  if (e) QTreeWidget::resizeEvent(e);
+  if (shortcuts_panel_) shortcuts_panel_->setGeometry(0, height() - (shortcuts_visible_ ? kShortcutsHeight : 0), width(), kShortcutsHeight);
 }
 
 }  // namespace bh::ui
@@ -109,11 +145,11 @@ void NavTree::refresh_icons() {
   const Theme& t = theme();
   for (QTreeWidgetItemIterator it(this); *it; ++it) {
     auto* item = *it;
-    if (item->data(0, kGlyphRole).isValid())
-      item->setIcon(0, glyph_icon(static_cast<Glyph>(item->data(0, kGlyphRole).toInt()), t.dim, t.accent));
-    else if (!item->parent())
+    if (!item->parent())
       item->setData(0, Qt::ForegroundRole, QBrush(t.faint));
   }
+  for (int i = 0; i < 3; ++i)
+    source_buttons_[i]->setIcon(glyph_icon(kSourceGlyphs[i], t.dim, t.accent));
 }
 
 }  // namespace bh::ui

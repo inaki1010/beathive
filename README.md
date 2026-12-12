@@ -9,12 +9,13 @@ Built for big local collections: scan your folders, browse by genre/artist/album
 
 ## What works today
 
-- **Look & feel**: custom dark and light themes (View ▸ Theme) with a honey accent, painted vector icons, a flat sortable header, now-playing highlight, and a now-playing card with format badges
+- **Look & feel**: custom dark and light themes (View ▸ Theme), a honey accent, painted vector icons, a sortable header, and a fullscreen Now Playing stage with timed lyrics and an animated visualizer
 
 - **Library**: add folders, fast incremental scanning (multi-threaded), tags read from MP3, FLAC, Ogg Vorbis, Opus, M4A and more
-- **Browse & search**: sortable/reorderable track table, Genre | Artist | Album filter browser, instant full-text search, click the stars in the Rating column to rate a track
+- **Browse & search**: sortable/reorderable track table, album and genre views, artist artwork, instant full-text search, click the stars in the Rating column to rate a track
 - **Playback**: gapless, FFmpeg decoding, queue with shuffle/repeat, "play next", play counts, optional Last.fm scrobbling, Linux MPRIS media controls
 - **Cover art**: embedded pictures, or a folder image (`cover.jpg`, `Folder.jpg`, `Front.png`, `Album - Title.jpg`, parent folder for `CD1/CD2` layouts, ...)
+- **Lyrics**: load timed `.lrc` sidecars automatically, or explicitly search LRCLIB from the Now Playing view; online lookup sends the current track metadata only after you request it
 - **Tests**: ~120 unit and UI tests, including audio continuity checks and a threaded-playback stress run
 
 Not yet: playlists UI, tag editor, equalizer / ReplayGain, media-key integration, live folder watching.

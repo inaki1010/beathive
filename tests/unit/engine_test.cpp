@@ -288,3 +288,23 @@ TEST_CASE("destroying the engine mid-playback is clean") {
   }
   SUCCEED();
 }
+
+TEST_CASE("recent_samples exposes the last rendered audio, before volume, for visualizers") {
+  Rig r;
+  std::vector<float> scope(1000, 1.0f);
+  CHECK(r.engine->recent_samples(scope) == 0);  // nothing opened yet
+  CHECK(scope.back() == 0.0f);
+
+  r.engine->set_volume(0.25f);
+  r.engine->play(synth(1, 100000, 0));
+  std::vector<float> audio;
+  REQUIRE(wait_for([&] {
+    auto chunk = left(pull_some(*r.out, *r.engine));
+    audio.insert(audio.end(), chunk.begin(), chunk.end());
+    return audio.size() >= 6000 && audio.back() > 0.0f;
+  }));
+
+  CHECK(r.engine->recent_samples(scope) == 48000);
+  CHECK(scope.back() == audio.back() * 4.0f);  // the output is at a quarter volume, the scope is not
+  for (std::size_t i = 0; i < scope.size(); ++i) REQUIRE(scope[i] == scope.back() - static_cast<float>(scope.size() - 1 - i));
+}

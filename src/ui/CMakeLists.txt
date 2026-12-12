@@ -17,6 +17,7 @@ add_library(bh_ui STATIC
   nav_tree.cpp
   now_playing_panel.cpp
   now_playing_stage.cpp
+  spectrum.cpp
   playback_bridge.cpp
   queue_model.cpp
   theme.cpp

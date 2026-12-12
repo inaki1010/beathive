@@ -13,6 +13,7 @@
 #include "fs_test_util.hpp"
 #include "ui/album_tracks_view.hpp"
 #include "ui/nav_tree.hpp"
+#include "ui/now_playing_stage.hpp"
 #include "ui/tile_grid.hpp"
 #include "ui/item_roles.hpp"
 #include "ui/main_window.hpp"
@@ -287,4 +288,25 @@ TEST_CASE("ui: the album and tracks view shows every track of each album") {
   QTest::keyClick(view, Qt::Key_Down);
   QTest::keyClick(view, Qt::Key_Return);
   CHECK(played_row == 1);
+}
+
+TEST_CASE("ui: the now playing stage goes fullscreen visibly and comes back") {
+  App app;
+  auto* selector = app.window->findChild<ViewSelector*>("view_selector");
+  auto* stage = app.window->findChild<NowPlayingStage*>("now_playing_stage");
+  REQUIRE(selector);
+  REQUIRE(stage);
+  selector->set_mode(ViewMode::NowPlaying);
+  REQUIRE(wait_until([&] { return stage->isVisible(); }));
+
+  emit stage->fullscreenRequested(true);
+  QWidget* dialog = stage->window();
+  REQUIRE(dialog != app.window.get());
+  REQUIRE(QTest::qWaitForWindowExposed(dialog));
+  CHECK(stage->isVisible());  // the dialog shows the stage, not an empty window
+  CHECK(stage->size() == dialog->size());
+
+  emit stage->fullscreenRequested(false);
+  REQUIRE(wait_until([&] { return stage->window() == app.window.get(); }));
+  CHECK(stage->isVisible());
 }

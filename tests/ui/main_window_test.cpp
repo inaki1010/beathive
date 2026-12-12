@@ -223,7 +223,7 @@ TEST_CASE("ui: the covers view opens an album's track list on click") {
   CHECK(app.table->isHidden());
   CHECK(grid->expanded() == -1);
 
-  const QPoint tile(30, 30);  // inside the first cover
+  const QPoint tile(grid->viewport()->width() / 2, 30);  // first cover, centered in the grid
   QTest::mouseClick(grid->viewport(), Qt::LeftButton, {}, tile);
   CHECK(grid->expanded() == 0);
   auto* tracks = grid->findChild<QTableWidget*>("album_tracks");
@@ -241,18 +241,23 @@ TEST_CASE("ui: the sidebar lists artists and picking one filters the library") {
   App app;
   auto* nav = app.window->findChild<NavTree*>("nav");
   REQUIRE(nav);
-  REQUIRE(wait_until([&] { return nav->topLevelItem(1)->childCount() == 1; }));
-  CHECK(nav->topLevelItem(1)->child(0)->text(0) == "Artist One");
+  auto artists = [&] {
+    for (int i = 0; i < nav->topLevelItemCount(); ++i)
+      if (nav->topLevelItem(i)->text(0) == "ARTISTS") return nav->topLevelItem(i);
+    return static_cast<QTreeWidgetItem*>(nullptr);
+  };
+  REQUIRE(wait_until([&] { return artists() && artists()->childCount() == 1; }));
+  CHECK(artists()->child(0)->text(0) == "Artist One");
   CHECK(!nav->current_artist());
 
-  nav->setCurrentItem(nav->topLevelItem(1)->child(0));
+  nav->setCurrentItem(artists()->child(0));
   REQUIRE(wait_until([&] { return nav->current_artist().has_value(); }));
   CHECK(*nav->current_artist() == "Artist One");
   CHECK(nav->current_source() == NavSource::AllMusic);
   REQUIRE(wait_until([&] { return app.table->model()->rowCount() == 5; }));
 
   app.search->setText("zzzzqqq");  // the artist no longer matches: the list empties and the selection resets
-  REQUIRE(wait_until([&] { return nav->topLevelItem(1)->childCount() == 0; }));
+  REQUIRE(wait_until([&] { return artists()->childCount() == 0; }));
   CHECK(!nav->current_artist());
 }
 

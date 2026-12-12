@@ -29,6 +29,7 @@
 #include <QToolBar>
 #include <QTreeWidget>
 #include <QUrl>
+#include <QSignalBlocker>
 #include <QVBoxLayout>
 #include <algorithm>
 #include <cmath>
@@ -136,6 +137,12 @@ MainWindow::MainWindow(AppServices& app, QSettings& settings, QWidget* parent)
 
   connect(&bridge_, &PlaybackBridge::changed, this, &MainWindow::sync_playback);
   connect(&lastfm_, &LastFmScrobbler::request_failed, this, [this](const QString& msg) {
+    statusBar()->showMessage(msg, 8000);
+  });
+  connect(&lastfm_, &LastFmScrobbler::authorization_url_ready, this, [](const QUrl& url) {
+    QDesktopServices::openUrl(url);
+  });
+  connect(&lastfm_, &LastFmScrobbler::authorization_finished, this, [this](bool, const QString& msg) {
     statusBar()->showMessage(msg, 8000);
   });
   connect(&bridge_, &PlaybackBridge::skipped, this, [this](qlonglong, const QString& msg) {
@@ -548,7 +555,7 @@ void MainWindow::build_menus() {
   file->addAction(tr("&Quit"), QKeySequence::Quit, this, &QWidget::close);
 
   auto* tools = menuBar()->addMenu(tr("&Tools"));
-  tools->addAction(tr("Last.fm Scrobbling…"), this, &MainWindow::lastfm_settings_dialog);
+  tools->addAction(tr("Last.fm…"), this, &MainWindow::lastfm_settings_dialog);
   tools->addAction(tr("Fix Featured Artists…"), this, [this] { fix_featured_artists_dialog({}); });
 
   auto* view = menuBar()->addMenu(tr("&View"));
@@ -671,51 +678,58 @@ void MainWindow::personalize_dialog() {
 
 void MainWindow::lastfm_settings_dialog() {
   QDialog dialog(this);
-  dialog.setWindowTitle(tr("Last.fm Scrobbling"));
-  auto* layout = new QFormLayout(&dialog);
-  auto* enabled = new QCheckBox(tr("Scrobble my playback"), &dialog);
-  enabled->setChecked(lastfm_.enabled());
-  auto* key = new QLineEdit(lastfm_.api_key(), &dialog);
-  auto* secret = new QLineEdit(lastfm_.api_secret(), &dialog);
-  secret->setEchoMode(QLineEdit::Password);
-  auto* account = new QLabel(lastfm_.connected() ? tr("Connected as %1").arg(lastfm_.username()) : tr("Not connected"), &dialog);
+  dialog.setWindowTitle(tr("Last.fm"));
+  dialog.setMinimumWidth(380);
+  auto* layout = new QVBoxLayout(&dialog);
+  auto* account = new QLabel(&dialog);
   auto* status = new QLabel(&dialog);
   status->setWordWrap(true);
-  auto* api_link = new QPushButton(tr("Get Last.fm API credentials…"), &dialog);
-  auto* authorize = new QPushButton(tr("Authorize in browser…"), &dialog);
-  auto* finish = new QPushButton(tr("Complete authorization"), &dialog);
+  status->setOpenExternalLinks(true);
+  auto* connect_button = new QPushButton(&dialog);
+  auto* enabled = new QCheckBox(tr("Scrobble my playback"), &dialog);
   auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
-  layout->addRow(enabled);
-  layout->addRow(tr("API key"), key);
-  layout->addRow(tr("Shared secret"), secret);
-  layout->addRow(api_link);
-  layout->addRow(account);
-  layout->addRow(status);
-  layout->addRow(authorize, finish);
-  layout->addRow(buttons);
+  layout->addWidget(account);
+  layout->addWidget(connect_button, 0, Qt::AlignLeft);
+  layout->addWidget(enabled);
+  layout->addWidget(status);
+  layout->addStretch();
+  layout->addWidget(buttons);
+
+  auto refresh = [this, account, connect_button, enabled] {
+    if (!lastfm_.available()) {
+      account->setText(tr("Last.fm is not available in this build of BeatHive."));
+      connect_button->setEnabled(false);
+      connect_button->setText(tr("Connect Last.fm account"));
+    } else if (lastfm_.connected()) {
+      account->setText(tr("Connected as <b>%1</b>").arg(lastfm_.username().toHtmlEscaped()));
+      connect_button->setText(tr("Disconnect"));
+    } else if (lastfm_.connecting()) {
+      account->setText(tr("Waiting for approval on last.fm…"));
+      connect_button->setText(tr("Cancel"));
+    } else {
+      account->setText(tr("Connect your Last.fm account to scrobble what you play."));
+      connect_button->setText(tr("Connect Last.fm account…"));
+    }
+    const QSignalBlocker block(enabled);
+    enabled->setChecked(lastfm_.enabled());
+    enabled->setVisible(lastfm_.connected());
+  };
+  refresh();
+
   connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-  connect(api_link, &QPushButton::clicked, &dialog, [] {
-    QDesktopServices::openUrl(QUrl("https://www.last.fm/api/account/create"));
+  connect(&lastfm_, &LastFmScrobbler::state_changed, &dialog, refresh);
+  connect(&lastfm_, &LastFmScrobbler::authorization_url_ready, &dialog, [status](const QUrl& url) {
+    status->setText(QObject::tr("Approve BeatHive in your browser; this window updates once you do. "
+                                "<a href=\"%1\">Open the page again</a>").arg(url.toString(QUrl::FullyEncoded)));
   });
-  connect(&lastfm_, &LastFmScrobbler::authorization_url_ready, &dialog, [&dialog, status](const QUrl& url) {
-    QDesktopServices::openUrl(url);
-    status->setText(QObject::tr("Last.fm opened in your browser. Approve BeatHive, then click Complete authorization."));
+  connect(&lastfm_, &LastFmScrobbler::authorization_finished, &dialog, [status](bool success, const QString& msg) {
+    status->setText(success ? QString() : msg.toHtmlEscaped());
   });
-  connect(&lastfm_, &LastFmScrobbler::authorization_finished, &dialog, [account, status](bool success, const QString& msg) {
-    status->setText(msg);
-    if (success) account->setText(msg);
-  });
-  connect(&lastfm_, &LastFmScrobbler::request_failed, &dialog, [status](const QString& msg) {
-    status->setText(msg);
-  });
-  connect(authorize, &QPushButton::clicked, &dialog, [this, key, secret, status] {
-    lastfm_.set_credentials(key->text(), secret->text());
-    status->setText(tr("Requesting authorization…"));
-    lastfm_.begin_authorization();
-  });
-  connect(finish, &QPushButton::clicked, &dialog, [this, status] {
-    status->setText(tr("Completing authorization…"));
-    lastfm_.finish_authorization();
+  connect(connect_button, &QPushButton::clicked, &dialog, [this, status] {
+    status->clear();
+    if (lastfm_.connected()) lastfm_.disconnect_account();
+    else if (lastfm_.connecting()) lastfm_.cancel_connect();
+    else lastfm_.connect_account();
   });
   connect(enabled, &QCheckBox::toggled, this, [this](bool on) {
     lastfm_.set_enabled(on);
@@ -723,6 +737,7 @@ void MainWindow::lastfm_settings_dialog() {
       if (const Track* track = cache_.get(shown_track_)) lastfm_.send_now_playing(*track);
   });
   dialog.exec();
+  // Closing the dialog mid-approval is fine: polling continues and the status bar reports the result.
 }
 
 // ------------------------------------------------------------ settings

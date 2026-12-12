@@ -44,3 +44,19 @@ target_link_libraries(bh_ui PUBLIC bh::playback Qt6::Widgets Qt6::Network PRIVAT
 
 # Manrope (SIL Open Font License, see fonts/Manrope-OFL.txt) for the now playing lyrics.
 qt_add_resources(bh_ui bh_ui_fonts PREFIX "/fonts" BASE fonts FILES fonts/Manrope.ttf)
+
+# BeatHive's Last.fm API account. Desktop clients have to ship the key and shared secret, so they
+# are baked in at build time and kept out of the repository: pass -DBH_LASTFM_API_KEY=... or set
+# the environment variables of the same name when configuring. Without them Last.fm is disabled.
+set(BH_LASTFM_API_KEY "" CACHE STRING "Last.fm API key")
+set(BH_LASTFM_API_SECRET "" CACHE STRING "Last.fm shared secret")
+foreach(var BH_LASTFM_API_KEY BH_LASTFM_API_SECRET)
+  if(NOT ${var} AND DEFINED ENV{${var}})
+    set(${var} "$ENV{${var}}" CACHE STRING "" FORCE)
+  endif()
+endforeach()
+if(NOT BH_LASTFM_API_KEY OR NOT BH_LASTFM_API_SECRET)
+  message(STATUS "Last.fm API key not set; Last.fm scrobbling will be unavailable in this build")
+endif()
+set_property(SOURCE lastfm_scrobbler.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+  "BH_LASTFM_API_KEY=\"${BH_LASTFM_API_KEY}\"" "BH_LASTFM_API_SECRET=\"${BH_LASTFM_API_SECRET}\"")

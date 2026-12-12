@@ -36,24 +36,29 @@ QStringList artists_of(const TagData& tags) {
 }
 }  // namespace
 
-LastFmScrobbler::LastFmScrobbler(QSettings& settings) : settings_(settings) {}
-QString LastFmScrobbler::api_key() const { return settings_.value("lastfm/api_key").toString(); }
-QString LastFmScrobbler::api_secret() const { return settings_.value("lastfm/api_secret").toString(); }
+LastFmScrobbler::LastFmScrobbler(QSettings& settings) : settings_(settings) {
+  poll_timer_.setInterval(3000);
+  connect(&poll_timer_, &QTimer::timeout, this, &LastFmScrobbler::poll_session);
+}
+
+// A key stored by older builds (users entered their own) stays in use while its session lasts:
+// Last.fm session keys are bound to the API key that created them.
+QString LastFmScrobbler::api_key() const {
+  const QString stored = settings_.value("lastfm/api_key").toString();
+  return stored.isEmpty() ? QStringLiteral(BH_LASTFM_API_KEY) : stored;
+}
+QString LastFmScrobbler::api_secret() const {
+  const QString stored = settings_.value("lastfm/api_secret").toString();
+  return stored.isEmpty() ? QStringLiteral(BH_LASTFM_API_SECRET) : stored;
+}
+bool LastFmScrobbler::available() const { return !api_key().isEmpty() && !api_secret().isEmpty(); }
 QString LastFmScrobbler::username() const { return settings_.value("lastfm/username").toString(); }
 bool LastFmScrobbler::connected() const { return !settings_.value("lastfm/session_key").toString().isEmpty(); }
 bool LastFmScrobbler::enabled() const { return settings_.value("lastfm/enabled", false).toBool(); }
 void LastFmScrobbler::set_enabled(bool on) { settings_.setValue("lastfm/enabled", on); settings_.sync(); }
 
-void LastFmScrobbler::set_credentials(QString key, QString secret) {
-  settings_.setValue("lastfm/api_key", key.trimmed());
-  settings_.setValue("lastfm/api_secret", secret.trimmed());
-  settings_.remove("lastfm/session_key");
-  settings_.remove("lastfm/username");
-  settings_.sync();
-}
-
 void LastFmScrobbler::post(QMap<QString, QString> params, bool authenticated,
-                           std::function<void(QByteArray)> success) {
+                           std::function<void(QByteArray)> success, Failure failure) {
   params.insert("api_key", api_key());
   if (authenticated) params.insert("sk", settings_.value("lastfm/session_key").toString());
   params.insert("api_sig", signature(params, api_secret()));
@@ -63,65 +68,107 @@ void LastFmScrobbler::post(QMap<QString, QString> params, bool authenticated,
   QNetworkRequest request{QUrl(kEndpoint)};
   request.setHeader(QNetworkRequest::ContentTypeHeader, "application/x-www-form-urlencoded");
   auto* reply = network_.post(request, body.toString(QUrl::FullyEncoded).toUtf8());
-  connect(reply, &QNetworkReply::finished, this, [this, reply, success = std::move(success)] {
+  connect(reply, &QNetworkReply::finished, this,
+          [this, reply, success = std::move(success), failure = std::move(failure)] {
     const QByteArray data = reply->readAll();
     const auto network_error = reply->error();
     const QString error = reply->errorString();
     reply->deleteLater();
-    if (network_error != QNetworkReply::NoError) {
-      emit request_failed(tr("Last.fm request failed: %1").arg(error));
+    // Last.fm answers API errors with HTTP 4xx and a JSON body, so read the body first.
+    const auto root = QJsonDocument::fromJson(data).object();
+    if (root.contains("error")) {
+      const int code = root.value("error").toInt();
+      const QString message = root.value("message").toString();
+      if (failure) failure(code, message);
+      else emit request_failed(tr("Last.fm error %1: %2").arg(code).arg(message));
       return;
     }
-    const auto json = QJsonDocument::fromJson(data);
-    const auto root = json.object();
-    if (root.contains("error")) {
-      emit request_failed(tr("Last.fm error %1: %2").arg(root.value("error").toInt()).arg(root.value("message").toString()));
+    if (network_error != QNetworkReply::NoError) {
+      if (failure) failure(-1, error);
+      else emit request_failed(tr("Last.fm request failed: %1").arg(error));
       return;
     }
     success(data);
   });
 }
 
-void LastFmScrobbler::begin_authorization() {
-  if (api_key().isEmpty() || api_secret().isEmpty()) {
-    emit authorization_finished(false, tr("Enter your Last.fm API key and shared secret first."));
+void LastFmScrobbler::connect_account() {
+  if (!available()) {
+    emit authorization_finished(false, tr("This build of BeatHive has no Last.fm API key."));
     return;
   }
+  stop_polling();
+  pending_token_ = QStringLiteral("…");  // connecting() is true while the token request is out
+  emit state_changed();
   post({{"method", "auth.getToken"}}, false, [this](QByteArray data) {
     const auto token = QJsonDocument::fromJson(data).object().value("token").toString();
     if (token.isEmpty()) {
+      stop_polling();
       emit authorization_finished(false, tr("Last.fm did not return an authorization token."));
       return;
     }
-    settings_.setValue("lastfm/pending_token", token);
+    pending_token_ = token;
+    polls_left_ = 100;  // ~5 minutes at one poll every 3 seconds
+    poll_timer_.start();
     QUrl url("https://www.last.fm/api/auth/");
     QUrlQuery query;
     query.addQueryItem("api_key", api_key());
     query.addQueryItem("token", token);
     url.setQuery(query);
     emit authorization_url_ready(url);
+  }, [this](int, const QString& message) {
+    stop_polling();
+    emit authorization_finished(false, tr("Could not reach Last.fm: %1").arg(message));
   });
 }
 
-void LastFmScrobbler::finish_authorization() {
-  const QString token = settings_.value("lastfm/pending_token").toString();
-  if (token.isEmpty()) {
-    emit authorization_finished(false, tr("Start authorization first."));
+void LastFmScrobbler::poll_session() {
+  if (poll_in_flight_ || pending_token_.isEmpty()) return;
+  if (polls_left_-- <= 0) {
+    stop_polling();
+    emit authorization_finished(false, tr("Timed out waiting for approval on Last.fm. Try connecting again."));
     return;
   }
-  post({{"method", "auth.getSession"}, {"token", token}}, false, [this](QByteArray data) {
+  poll_in_flight_ = true;
+  const QString token = pending_token_;
+  post({{"method", "auth.getSession"}, {"token", token}}, false, [this, token](QByteArray data) {
+    poll_in_flight_ = false;
+    if (token != pending_token_) return;  // cancelled or restarted meanwhile
     const auto session = QJsonDocument::fromJson(data).object().value("session").toObject();
     const QString key = session.value("key").toString();
-    if (key.isEmpty()) {
-      emit authorization_finished(false, tr("Last.fm did not return a session key. Approve access in your browser, then try again."));
-      return;
-    }
+    if (key.isEmpty()) return;  // try again on the next tick
+    stop_polling();
     settings_.setValue("lastfm/session_key", key);
     settings_.setValue("lastfm/username", session.value("name").toString());
-    settings_.remove("lastfm/pending_token");
+    settings_.setValue("lastfm/enabled", true);  // connecting is the opt-in
     settings_.sync();
+    emit state_changed();
     emit authorization_finished(true, tr("Connected as %1").arg(username()));
+  }, [this, token](int code, const QString& message) {
+    poll_in_flight_ = false;
+    if (token != pending_token_) return;
+    if (code == 14 || code == -1) return;  // not approved yet / transient network error: keep waiting
+    stop_polling();
+    emit authorization_finished(false, tr("Last.fm authorization failed: %1").arg(message));
   });
+}
+
+void LastFmScrobbler::stop_polling() {
+  poll_timer_.stop();
+  const bool was = connecting();
+  pending_token_.clear();
+  if (was) emit state_changed();
+}
+
+void LastFmScrobbler::cancel_connect() { stop_polling(); }
+
+void LastFmScrobbler::disconnect_account() {
+  stop_polling();
+  for (const char* key : {"lastfm/session_key", "lastfm/username", "lastfm/api_key", "lastfm/api_secret",
+                          "lastfm/pending_token"})
+    settings_.remove(key);
+  settings_.sync();
+  emit state_changed();
 }
 
 void LastFmScrobbler::send_now_playing(const Track& track) {

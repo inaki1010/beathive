@@ -8,6 +8,11 @@ on:
 permissions:
   contents: write
 
+# BeatHive's Last.fm API account, compiled into release builds (see src/ui/CMakeLists.txt).
+env:
+  BH_LASTFM_API_KEY: ${{ secrets.BH_LASTFM_API_KEY }}
+  BH_LASTFM_API_SECRET: ${{ secrets.BH_LASTFM_API_SECRET }}
+
 jobs:
   linux:
     name: Arch Linux x86_64

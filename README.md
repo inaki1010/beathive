@@ -83,11 +83,11 @@ cmake --build --preset release
 ./build/release/src/app/beathive
 ```
 
+To build with Last.fm support, pass your own API account when configuring: `-DBH_LASTFM_API_KEY=… -DBH_LASTFM_API_SECRET=…` (or set environment variables with the same names). Without them, Last.fm is unavailable in that build.
+
 ## Last.fm scrobbling
 
-1. Open **Tools ▸ Last.fm Scrobbling…** and follow the link to create an API key and shared secret.
-2. Enter them and click **Authorize in browser…**, then **Complete authorization**.
-3. Enable **Scrobble my playback**.
+Open **Tools ▸ Last.fm…**, click **Connect Last.fm account…** and approve BeatHive in your browser. The window updates as soon as you approve, and scrobbling turns on. You can turn it off or disconnect there at any time.
 
 A track is scrobbled after half its length or four minutes, whichever comes first. Tracks under 30 seconds are skipped.
 

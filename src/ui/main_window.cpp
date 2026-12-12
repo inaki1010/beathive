@@ -25,6 +25,7 @@
 #include <QSplitter>
 #include <QStatusBar>
 #include <QToolBar>
+#include <QTreeWidget>
 #include <QUrl>
 #include <QVBoxLayout>
 #include <algorithm>
@@ -517,6 +518,7 @@ void MainWindow::build_menus() {
 
   auto* tools = menuBar()->addMenu(tr("&Tools"));
   tools->addAction(tr("Last.fm Scrobbling…"), this, &MainWindow::lastfm_settings_dialog);
+  tools->addAction(tr("Fix Featured Artists…"), this, [this] { fix_featured_artists_dialog({}); });
 
   auto* view = menuBar()->addMenu(tr("&View"));
   shortcuts_action_ = view->addAction(tr("Show Library Shortcuts"));
@@ -897,6 +899,7 @@ void MainWindow::show_tile_menu(const std::vector<TrackId>& ids, int row, const 
   menu.addSeparator();
   auto* edit_song = one ? menu.addAction(tr("Edit song metadata…")) : nullptr;
   auto* edit_album = menu.addAction(tr("Edit album metadata…"));
+  auto* fix_feat = menu.addAction(tr("Fix Featured Artists…"));
   menu.addSeparator();
   const auto lyrics = add_lyrics_actions(menu, picked_ids);
   auto* picked = menu.exec(global);
@@ -906,6 +909,7 @@ void MainWindow::show_tile_menu(const std::vector<TrackId>& ids, int row, const 
   else if (picked == queue) app_.controller.enqueue(picked_ids);
   else if (picked == edit_song) edit_metadata(picked_ids, false);
   else if (picked == edit_album) edit_metadata(ids, true);
+  else if (picked == fix_feat) fix_featured_artists_dialog(ids);
 }
 
 void MainWindow::reload_tracks() {
@@ -993,6 +997,7 @@ void MainWindow::show_track_menu(const QPoint& pos) {
   auto* queue = menu.addAction(tr("Add to Queue"));
   menu.addSeparator();
   auto* edit = menu.addAction(tr("Edit song metadata…"));
+  auto* fix_feat = menu.addAction(tr("Fix Featured Artists…"));
   menu.addSeparator();
   auto* show = menu.addAction(tr("Show in File Manager"));
   show->setEnabled(ids.size() == 1);
@@ -1013,6 +1018,7 @@ void MainWindow::show_track_menu(const QPoint& pos) {
     if (const Track* t = cache_.get(ids[0]))
       QDesktopServices::openUrl(QUrl::fromLocalFile(from_path(t->file.path.parent_path())));
   } else if (picked == edit) edit_metadata(ids, false);
+  else if (picked == fix_feat) fix_featured_artists_dialog(ids);
 }
 
 std::pair<QAction*, QAction*> MainWindow::add_lyrics_actions(QMenu& menu, const std::vector<TrackId>& ids) {
@@ -1055,6 +1061,9 @@ void MainWindow::edit_metadata(const std::vector<TrackId>& ids, bool album) {
   const Track* first = cache_.get(ids.front());
   if (!first) return;
   TagData tags = first->tags;
+  // `first` points into the cache, which may be cleared while the dialog runs its event loop.
+  const std::filesystem::path first_path = first->file.path;
+  first = nullptr;
   QDialog dialog(this);
   dialog.setWindowTitle(album ? tr("Edit album metadata") : tr("Edit song metadata"));
   auto* layout = new QFormLayout(&dialog);
@@ -1074,9 +1083,12 @@ void MainWindow::edit_metadata(const std::vector<TrackId>& ids, bool album) {
   auto* discno = album ? nullptr : add(tr("Disc number / total"), tags.disc_no ? QString::number(*tags.disc_no) + (tags.disc_total ? "/" + QString::number(*tags.disc_total) : "") : "");
   auto* year = add(tr("Year"), tags.year ? QString::number(*tags.year) : "");
   QString cover_path;
-  if (auto* cover_btn = new QPushButton(tr("Choose cover image…"), &dialog)) {
+  {
+    auto* cover_btn = new QPushButton(tr("Choose cover image…"), &dialog);
     layout->addRow(tr("Artwork"), cover_btn);
-    connect(cover_btn, &QPushButton::clicked, &dialog, [&] {
+    // Capture the button by value: it's a local pointer that is gone by the time the button is
+    // clicked (capturing it by reference made setText() write through garbage and crash).
+    connect(cover_btn, &QPushButton::clicked, &dialog, [&dialog, &cover_path, cover_btn, this] {
       QFileDialog picker(&dialog, tr("Choose cover image"));
       picker.setFileMode(QFileDialog::ExistingFile);
       picker.setNameFilter(tr("Images (*.jpg *.jpeg *.png *.webp)"));
@@ -1119,7 +1131,7 @@ void MainWindow::edit_metadata(const std::vector<TrackId>& ids, bool album) {
   db::TrackRepo repo(app_.db);
   ArtId cover_id{};
   if (cover) {
-    auto art = db::ArtRepo(app_.db).get_or_create(content_hash(cover->data), "embedded:" + to_utf8(first->file.path));
+    auto art = db::ArtRepo(app_.db).get_or_create(content_hash(cover->data), "embedded:" + to_utf8(first_path));
     if (!art) {
       QMessageBox::critical(this, tr("Save failed"), tr("Could not register the selected artwork: %1").arg(qs(art.error().message)));
       return;
@@ -1153,6 +1165,84 @@ void MainWindow::edit_metadata(const std::vector<TrackId>& ids, bool album) {
   }
   cache_.invalidate(); covers_.clear(); reload_all();
   if (saved > 0) statusBar()->showMessage(tr("Metadata saved for %1 track(s).").arg(saved), 5000);
+}
+
+void MainWindow::fix_featured_artists_dialog(std::vector<TrackId> ids) {
+  if (ids.empty()) {
+    auto all = db::Query(app_.db).tracks(db::TrackFilter{});
+    if (!all) {
+      QMessageBox::critical(this, tr("Fix Featured Artists"), tr("Could not read the library: %1").arg(qs(all.error().message)));
+      return;
+    }
+    ids = std::move(*all);
+  }
+  // Copy what we need: cache_ pointers don't survive the dialog's event loop.
+  struct Change {
+    Track track;
+    TagData fixed;
+  };
+  std::vector<Change> changes;
+  db::TrackRepo repo(app_.db);
+  constexpr std::size_t kChunk = 500;
+  for (std::size_t i = 0; i < ids.size(); i += kChunk) {
+    std::vector<TrackId> chunk(ids.begin() + static_cast<std::ptrdiff_t>(i),
+                               ids.begin() + static_cast<std::ptrdiff_t>(std::min(ids.size(), i + kChunk)));
+    auto rows = repo.get_many(chunk);
+    if (!rows) continue;
+    for (auto& t : *rows) {
+      TagData fixed = t.tags;
+      if (fix_featured_artists(fixed)) changes.push_back({std::move(t), std::move(fixed)});
+    }
+  }
+  if (changes.empty()) {
+    QMessageBox::information(this, tr("Fix Featured Artists"),
+                             tr("No artist names with \"ft.\", \"feat.\" or \"featuring\" were found."));
+    return;
+  }
+
+  QDialog dialog(this);
+  dialog.setWindowTitle(tr("Fix Featured Artists"));
+  dialog.resize(760, 440);
+  auto* layout = new QVBoxLayout(&dialog);
+  auto* intro = new QLabel(tr("These tracks list a guest inside the artist name. Each guest will become a separate "
+                              "artist, and the album artist is set to the main artist so the album stays together. "
+                              "The changes are written to the music files."), &dialog);
+  intro->setWordWrap(true);
+  layout->addWidget(intro);
+  auto* list = new QTreeWidget(&dialog);
+  list->setRootIsDecorated(false);
+  list->setHeaderLabels({tr("Title"), tr("Artist now"), tr("Artists after"), tr("Album artist after")});
+  for (const auto& c : changes)
+    new QTreeWidgetItem(list, {qs(c.track.tags.title.empty() ? to_utf8(c.track.file.path.filename()) : c.track.tags.title),
+                               qs(c.track.tags.artist_display()), qs(c.fixed.artist_display()),
+                               qs(text::join(c.fixed.album_artists))});
+  for (int col = 0; col < 4; ++col) list->resizeColumnToContents(col);
+  layout->addWidget(list, 1);
+  auto* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, &dialog);
+  buttons->addButton(changes.size() == 1 ? tr("Fix 1 Track") : tr("Fix %1 Tracks").arg(changes.size()), QDialogButtonBox::AcceptRole);
+  layout->addWidget(buttons);
+  connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+  connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+  if (dialog.exec() != QDialog::Accepted) return;
+
+  int saved = 0;
+  QStringList failed;
+  for (const auto& c : changes) {
+    auto written = tags::write_tags(c.track.file.path, c.fixed, std::nullopt);
+    auto updated = written ? repo.update_tags(c.track.id, c.fixed) : Result<void>{};
+    if (!written || !updated) {
+      failed << QStringLiteral("%1: %2").arg(from_path(c.track.file.path.filename()),
+                                             qs(!written ? written.error().message : updated.error().message));
+      continue;
+    }
+    ++saved;
+  }
+  cache_.invalidate();
+  reload_all();
+  if (!failed.isEmpty())
+    QMessageBox::warning(this, tr("Fix Featured Artists"),
+                         tr("%1 track(s) fixed, %2 could not be saved:\n\n%3").arg(saved).arg(failed.size()).arg(failed.mid(0, 10).join('\n')));
+  statusBar()->showMessage(tr("Fixed featured artists on %1 track(s).").arg(saved), 5000);
 }
 
 void MainWindow::show_header_menu(const QPoint& pos) {

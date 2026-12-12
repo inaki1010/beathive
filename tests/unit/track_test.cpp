@@ -50,3 +50,46 @@ TEST_CASE("TagPatch only touches set fields") {
   CHECK(d.year == 1999);
   CHECK(d.genre_display() == "Rock");
 }
+
+TEST_CASE("split_featured_artist") {
+  using V = std::vector<std::string>;
+  auto s = split_featured_artist("Lil Ugly Mane ft Denzel Curry");
+  CHECK(s.main == "Lil Ugly Mane");
+  CHECK(s.featured == V{"Denzel Curry"});
+  s = split_featured_artist("Lil Ugly Mane Feat. Denzel Curry & Supreme Pain");
+  CHECK(s.main == "Lil Ugly Mane");
+  CHECK(s.featured == V{"Denzel Curry", "Supreme Pain"});
+  s = split_featured_artist("Artist (featuring A, B)");
+  CHECK(s.main == "Artist");
+  CHECK(s.featured == V{"A", "B"});
+  s = split_featured_artist("Artist [ft. A]");
+  CHECK(s.main == "Artist");
+  CHECK(s.featured == V{"A"});
+  // Not features: no marker, a marker inside a word, a leading or trailing marker.
+  for (const char* name : {"Tyler, The Creator", "Soft Cell", "Left Boy", "Ft. Lauderdale", "Swifty ft"}) {
+    s = split_featured_artist(name);
+    CHECK(s.main == name);
+    CHECK(s.featured.empty());
+  }
+}
+
+TEST_CASE("fix_featured_artists splits artists and keeps the album together") {
+  TagData t;
+  t.artists = {"Lil Ugly Mane ft Denzel Curry"};
+  REQUIRE(fix_featured_artists(t));
+  CHECK(t.artists == std::vector<std::string>{"Lil Ugly Mane", "Denzel Curry"});
+  CHECK(t.album_artists == std::vector<std::string>{"Lil Ugly Mane"});
+  CHECK_FALSE(fix_featured_artists(t));  // idempotent
+
+  TagData dup;
+  dup.artists = {"Lil Ugly Mane", "lil ugly mane feat. Denzel Curry"};
+  dup.album_artists = {"Lil Ugly Mane ft. Denzel Curry"};
+  REQUIRE(fix_featured_artists(dup));
+  CHECK(dup.artists == std::vector<std::string>{"Lil Ugly Mane", "Denzel Curry"});
+  CHECK(dup.album_artists == std::vector<std::string>{"Lil Ugly Mane"});
+
+  TagData plain;
+  plain.artists = {"Daft Punk"};
+  CHECK_FALSE(fix_featured_artists(plain));
+  CHECK(plain.album_artists.empty());
+}

@@ -1,4 +1,12 @@
+#include <QDialogButtonBox>
 #include <QElapsedTimer>
+#include <QFileDialog>
+#include <QMenu>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QTimer>
+#include <QTreeWidget>
+#include <functional>
 #include <QHeaderView>
 #include <QLineEdit>
 #include <QTableView>
@@ -10,6 +18,7 @@
 #include "core/db/folder_repo.hpp"
 #include "core/db/track_repo.hpp"
 #include "core/library/scanner.hpp"
+#include "core/tags/tag_io.hpp"
 #include "fs_test_util.hpp"
 #include "ui/album_tracks_view.hpp"
 #include "ui/nav_tree.hpp"
@@ -84,6 +93,39 @@ struct App {
     QApplication::sendEvent(table->viewport(), &dbl);
   }
 };
+
+// Runs `act` on the first visible top-level W accepted by `match`, polling from the event loop so it
+// can drive modal dialogs and menus (whose exec() blocks the test until they close).
+template <typename W>
+void when_shown(std::function<void(W*)> act, std::function<bool(W*)> match = {}) {
+  auto* timer = new QTimer;
+  timer->setInterval(20);
+  QObject::connect(timer, &QTimer::timeout, [timer, act, match] {
+    for (auto* w : QApplication::topLevelWidgets())
+      if (auto* x = qobject_cast<W*>(w); x && x->isVisible() && (!match || match(x))) {
+        timer->stop();
+        timer->deleteLater();
+        act(x);
+        return;
+      }
+  });
+  timer->start();
+}
+
+// Picks the context-menu entry whose text starts with `label`.
+void pick_menu_item(const QString& label) {
+  when_shown<QMenu>([label](QMenu* menu) {
+    for (auto* action : menu->actions())
+      if (action->text().startsWith(label)) {
+        menu->setActiveAction(action);
+        QTest::keyClick(menu, Qt::Key_Return);
+        return;
+      }
+    menu->close();
+  });
+}
+
+bool is_plain_dialog(QDialog* d) { return !qobject_cast<QFileDialog*>(d) && !qobject_cast<QMessageBox*>(d); }
 
 }  // namespace
 
@@ -309,4 +351,80 @@ TEST_CASE("ui: the now playing stage goes fullscreen visibly and comes back") {
   emit stage->fullscreenRequested(false);
   REQUIRE(wait_until([&] { return stage->window() == app.window.get(); }));
   CHECK(stage->isVisible());
+}
+
+TEST_CASE("ui: choosing a cover image in the metadata editor embeds it and keeps the app alive") {
+  App a;
+  const auto cover = a.dir.path / "cover.png";
+  QImage image(64, 64, QImage::Format_RGB32);
+  image.fill(Qt::red);
+  REQUIRE(image.save(from_path(cover)));
+  const TrackId id = static_cast<TrackTableModel*>(a.table->model())->id_at(0);
+
+  bool chose = false;
+  pick_menu_item("Edit song metadata");
+  when_shown<QDialog>([&](QDialog* dialog) {
+    QPushButton* choose = nullptr;
+    for (auto* b : dialog->findChildren<QPushButton*>())
+      if (b->text().startsWith("Choose cover image")) choose = b;
+    REQUIRE(choose);
+    when_shown<QFileDialog>([&](QFileDialog* picker) {
+      // Type the path like a user would (selectFile() alone doesn't settle before the model loads).
+      auto* name = picker->findChild<QLineEdit*>("fileNameEdit");
+      REQUIRE(name);
+      name->setText(from_path(cover));
+      static_cast<QDialog*>(picker)->accept();  // QFileDialog::accept is protected; call it through the base
+    });
+    choose->click();  // used to crash here, renaming the button through a dangling pointer
+    chose = choose->text() == "cover.png";
+    dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Save)->click();
+  }, is_plain_dialog);
+  emit a.table->customContextMenuRequested(a.table->visualRect(a.cell(0, TrackTableModel::Title)).center());
+
+  CHECK(chose);
+  auto track = db::TrackRepo(a.services->db).get(id);
+  REQUIRE(track);
+  REQUIRE(track->has_value());
+  CHECK((*track)->art.value != 0);
+  auto tags = tags::read_tags((*track)->file.path, {.want_cover = true});
+  REQUIRE(tags);
+  CHECK(tags->tags.has_embedded_art);
+}
+
+TEST_CASE("ui: Fix Featured Artists splits guests into their own artists") {
+  App a;
+  db::TrackRepo repo(a.services->db);
+  const TrackId id = static_cast<TrackTableModel*>(a.table->model())->id_at(0);
+  auto track = repo.get(id);
+  REQUIRE(track);
+  REQUIRE(track->has_value());
+  TagData tags = (*track)->tags;
+  tags.artists = {"Lil Ugly Mane ft Denzel Curry"};
+  tags.album_artists.clear();
+  REQUIRE(tags::write_tags((*track)->file.path, tags, std::nullopt));
+  REQUIRE(repo.update_tags(id, tags));
+  a.window->reload_all();
+
+  int listed = 0;
+  pick_menu_item("Fix Featured Artists");
+  when_shown<QDialog>([&](QDialog* dialog) {
+    listed = dialog->findChild<QTreeWidget*>()->topLevelItemCount();
+    auto* box = dialog->findChild<QDialogButtonBox*>();
+    for (auto* b : box->buttons())
+      if (box->buttonRole(b) == QDialogButtonBox::AcceptRole) b->click();
+  }, [](QDialog* d) { return is_plain_dialog(d) && d->findChild<QTreeWidget*>(); });
+  const auto ids = static_cast<TrackTableModel*>(a.table->model())->ids();
+  const int row = static_cast<int>(std::ranges::find(ids, id) - ids.begin());
+  REQUIRE(row < static_cast<int>(ids.size()));
+  a.table->selectRow(row);
+  emit a.table->customContextMenuRequested(a.table->visualRect(a.cell(row, TrackTableModel::Title)).center());
+
+  CHECK(listed == 1);
+  auto fixed = repo.get(id);
+  REQUIRE(fixed);
+  CHECK((*fixed)->tags.artists == std::vector<std::string>{"Lil Ugly Mane", "Denzel Curry"});
+  CHECK((*fixed)->tags.album_artists == std::vector<std::string>{"Lil Ugly Mane"});
+  auto on_disk = tags::read_tags((*fixed)->file.path);
+  REQUIRE(on_disk);
+  CHECK(on_disk->tags.artists == std::vector<std::string>{"Lil Ugly Mane", "Denzel Curry"});
 }

@@ -83,6 +83,8 @@ class MainWindow : public QMainWindow {
   std::pair<QAction*, QAction*> add_lyrics_actions(QMenu& menu, const std::vector<TrackId>& ids);
   void handle_lyrics_action(QAction* picked, const std::pair<QAction*, QAction*>& actions, const std::vector<TrackId>& ids);
   void edit_metadata(const std::vector<TrackId>& ids, bool album);
+  // Previews and applies fix_featured_artists() to `ids` (empty = the whole library).
+  void fix_featured_artists_dialog(std::vector<TrackId> ids);
   void lastfm_settings_dialog();
   void show_header_menu(const QPoint& pos);
   void add_folder_dialog();

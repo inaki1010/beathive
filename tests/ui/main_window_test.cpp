@@ -224,10 +224,11 @@ TEST_CASE("ui: the covers view opens an album's track list on click") {
   CHECK(app.table->isHidden());
   CHECK(grid->expanded() == -1);
 
-  constexpr int cell_width = 188;
-  const int cols = std::max(1, (grid->viewport()->width() - 24) / cell_width);
-  const int left = std::max(12, (grid->viewport()->width() - cols * cell_width) / 2);
-  const QPoint tile(left + 106, 30);  // center of the first cover in the centered grid
+  constexpr int cover_width = 168, gap = 20;
+  const int cols = std::max(1, (grid->viewport()->width() + gap) / (cover_width + gap));
+  const int artwork_width = cols * cover_width + (cols - 1) * gap;
+  const int left = (grid->viewport()->width() - artwork_width) / 2;
+  const QPoint tile(left + cover_width / 2, 30);  // center of the first cover in the centered grid
   QTest::mouseClick(grid->viewport(), Qt::LeftButton, {}, tile);
   CHECK(grid->expanded() == 0);
   auto* tracks = grid->findChild<QTableWidget*>("album_tracks");

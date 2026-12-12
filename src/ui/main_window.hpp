@@ -25,12 +25,15 @@
 #endif
 #include "ui/nav_tree.hpp"
 #include "ui/now_playing_panel.hpp"
+#include "ui/now_playing_stage.hpp"
 #include "ui/playback_bridge.hpp"
 #include "ui/queue_model.hpp"
 #include "ui/tile_grid.hpp"
 #include "ui/track_table_model.hpp"
 #include "ui/transport_bar.hpp"
 #include "ui/view_selector.hpp"
+
+class QDialog;
 
 namespace bh::ui {
 
@@ -60,6 +63,7 @@ class MainWindow : public QMainWindow {
   void reload_tracks();
   void reload_albums();
   void set_view_mode(ViewMode mode);
+  void set_stage_fullscreen(bool fullscreen);
   std::vector<TrackId> album_track_ids(const AlbumSummary& album);
   DetailData detail_for(const std::vector<TrackId>& ids, const QString& title, const QString& lead);
   void play_ids(const std::vector<TrackId>& ids, int start_row);
@@ -99,10 +103,12 @@ class MainWindow : public QMainWindow {
   QTableView* table_;
   TileGrid* albums_grid_;
   AlbumTracksView* album_tracks_view_;
+  NowPlayingStage* now_playing_stage_;
+  QDialog* stage_dialog_ = nullptr;
   std::vector<AlbumSummary> albums_;
   QStackedWidget* views_;
   ViewSelector* view_selector_;
-  QAction *tracks_view_action_, *album_tracks_view_action_, *covers_view_action_, *genres_view_action_;
+  QAction *tracks_view_action_, *album_tracks_view_action_, *covers_view_action_, *genres_view_action_, *now_playing_view_action_;
   QTableView* queue_view_;
   NowPlayingPanel* now_playing_;
   TransportBar* transport_;
@@ -115,7 +121,7 @@ class MainWindow : public QMainWindow {
   QLabel* status_label_;
   QProgressBar* progress_;
   QSplitter* main_split_;
-  QAction *filter_action_, *side_action_;
+  QAction *filter_action_, *side_action_, *shortcuts_action_;
 
   QTimer reload_timer_, search_timer_, tick_;
   SortField sort_field_ = SortField::Artist;
@@ -124,6 +130,7 @@ class MainWindow : public QMainWindow {
   bool artists_stale_ = true;  // the sidebar artist list needs rebuilding (search or library changed)
   std::uint64_t counted_tag_ = 0;
   TrackId shown_track_;
+  TrackId stage_track_;
   TrackId lastfm_announced_track_;
 };
 

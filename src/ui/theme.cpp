@@ -49,6 +49,11 @@ QLineEdit#search_box:focus { border-color: @accent@; }
 QTreeWidget#nav::item { margin: 2px 8px; padding: 4px; border-radius: 7px; color: @dim@; }
 QTreeWidget#nav::item:hover { background: @hover@; color: @text@; }
 QTreeWidget#nav::item:selected { background: @tint@; color: @text@; }
+#nav_shortcuts { background: @panel@; border-top: 1px solid @border@; }
+QPushButton#nav_shortcut { background: transparent; color: @dim@; border: none; border-radius: 6px;
+                           text-align: left; padding: 4px 8px; }
+QPushButton#nav_shortcut:hover { background: @hover@; color: @text@; }
+QPushButton#nav_shortcut:checked { background: @tint@; color: @text@; }
 
 QTableView, QListWidget { background: @base@; alternate-background-color: @alt@; border: none; outline: 0; color: @text@; }
 QListWidget::item { padding: 4px 10px; color: @dim@; border: none; }
@@ -62,6 +67,9 @@ QListWidget::item:selected:!active { background: @tint@; color: @text@; }
 #np_artist { color: @text@; font-size: 14px; }
 #np_album { color: @dim@; font-size: 13px; }
 #now_playing, #queue_box { background: @panel@; }
+#stage_title { color: @text@; font-size: 26px; font-weight: 700; background: transparent; }
+#stage_artist { color: @dim@; font-size: 16px; background: transparent; }
+#stage_status { color: @dim@; background: transparent; }
 #empty_state { background: @base@; }
 #queue_head { background: @panel@; border-top: 1px solid @border@; }
 QLabel#badge { background: @raised@; color: @dim@; border: 1px solid @border@; border-radius: 9px; padding: 2px 8px;

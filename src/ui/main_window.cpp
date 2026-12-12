@@ -245,6 +245,8 @@ void MainWindow::build_ui() {
   views_->addWidget(album_tracks_view_);
   views_->addWidget(albums_grid_);
   views_->addWidget(genres_view_);
+  now_playing_stage_ = new NowPlayingStage(covers_, center);
+  views_->addWidget(now_playing_stage_);
   clay->addWidget(views_, 1);
   empty_state_->setParent(center);
   center->installEventFilter(this);
@@ -403,6 +405,7 @@ void MainWindow::build_ui() {
     view_selector_->set_mode(ViewMode::Covers);
   });
   connect(view_selector_, &ViewSelector::modeChanged, this, &MainWindow::set_view_mode);
+  connect(now_playing_stage_, &NowPlayingStage::fullscreenRequested, this, &MainWindow::set_stage_fullscreen);
   connect(albums_grid_, &TileGrid::play_requested, this, [this](int i, int row, bool album_current) {
     if (album_current) app_.controller.toggle_pause();
     else play_ids(album_track_ids(albums_[static_cast<std::size_t>(i)]), row);
@@ -499,6 +502,11 @@ void MainWindow::build_menus() {
   tools->addAction(tr("Last.fm Scrobbling…"), this, &MainWindow::lastfm_settings_dialog);
 
   auto* view = menuBar()->addMenu(tr("&View"));
+  shortcuts_action_ = view->addAction(tr("Show Library Shortcuts"));
+  shortcuts_action_->setCheckable(true);
+  shortcuts_action_->setChecked(true);
+  connect(shortcuts_action_, &QAction::toggled, this, [this](bool on) { nav_->set_library_shortcuts_visible(on); });
+  view->addSeparator();
   filter_action_ = view->addAction(tr("&Filter Browser"));
   filter_action_->setCheckable(true);
   filter_action_->setChecked(true);
@@ -526,10 +534,13 @@ void MainWindow::build_menus() {
   album_tracks_view_action_ = view->addAction(tr("&Album && Tracks"));
   covers_view_action_ = view->addAction(tr("Album &Covers"));
   genres_view_action_ = view->addAction(tr("&Genres"));
+  now_playing_view_action_ = view->addAction(tr("&Now Playing"));
   tracks_view_action_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_1));
   album_tracks_view_action_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_2));
   covers_view_action_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_3));
-  for (auto* a : {tracks_view_action_, album_tracks_view_action_, covers_view_action_, genres_view_action_}) {
+  genres_view_action_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_4));
+  now_playing_view_action_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_5));
+  for (auto* a : {tracks_view_action_, album_tracks_view_action_, covers_view_action_, genres_view_action_, now_playing_view_action_}) {
     a->setCheckable(true);
     modes->addAction(a);
   }
@@ -538,6 +549,7 @@ void MainWindow::build_menus() {
   connect(album_tracks_view_action_, &QAction::triggered, this, [this] { view_selector_->set_mode(ViewMode::AlbumTracks); });
   connect(covers_view_action_, &QAction::triggered, this, [this] { view_selector_->set_mode(ViewMode::Covers); });
   connect(genres_view_action_, &QAction::triggered, this, [this] { view_selector_->set_mode(ViewMode::Genres); });
+  connect(now_playing_view_action_, &QAction::triggered, this, [this] { view_selector_->set_mode(ViewMode::NowPlaying); });
   view->addSeparator();
   auto* themes = view->addMenu(tr("&Theme"));
   auto* group = new QActionGroup(this);
@@ -652,11 +664,12 @@ void MainWindow::restore_settings() {
   transport_->set_volume_percent(vol);
   app_.engine.set_volume(slider_to_gain(vol));
   filter_action_->setChecked(settings_.value("view/filter_browser", true).toBool());
+  shortcuts_action_->setChecked(settings_.value("view/library_shortcuts", true).toBool());
   side_action_->setChecked(settings_.value("view/side_panel", true).toBool());
   filter_->setVisible(filter_action_->isChecked());
   {
     const QString mode = settings_.value("view/mode", "tracks").toString();
-    view_selector_->set_mode(mode == "album_tracks" ? ViewMode::AlbumTracks : mode == "covers" ? ViewMode::Covers : mode == "genres" ? ViewMode::Genres : ViewMode::Tracks);
+    view_selector_->set_mode(mode == "album_tracks" ? ViewMode::AlbumTracks : mode == "covers" ? ViewMode::Covers : mode == "genres" ? ViewMode::Genres : mode == "now_playing" ? ViewMode::NowPlaying : ViewMode::Tracks);
   }
   main_split_->widget(2)->setVisible(side_action_->isChecked());
 }
@@ -668,10 +681,12 @@ void MainWindow::save_settings() {
   settings_.setValue("table/header", table_->horizontalHeader()->saveState());
   settings_.setValue("playback/volume", transport_->volume_percent());
   settings_.setValue("view/filter_browser", filter_action_->isChecked());
+  settings_.setValue("view/library_shortcuts", shortcuts_action_->isChecked());
   settings_.setValue("view/side_panel", side_action_->isChecked());
   settings_.setValue("view/mode", view_selector_->mode() == ViewMode::AlbumTracks ? "album_tracks"
                                   : view_selector_->mode() == ViewMode::Covers    ? "covers"
                                   : view_selector_->mode() == ViewMode::Genres    ? "genres"
+                                  : view_selector_->mode() == ViewMode::NowPlaying ? "now_playing"
                                                                                   : "tracks");
   settings_.sync();
 }
@@ -773,8 +788,39 @@ void MainWindow::set_view_mode(ViewMode mode) {
       views_->setCurrentWidget(genres_view_);
       genres_view_action_->setChecked(true);
       break;
+    case ViewMode::NowPlaying:
+      views_->setCurrentWidget(now_playing_stage_);
+      now_playing_view_action_->setChecked(true);
+      break;
   }
   reload_tracks();
+}
+
+void MainWindow::set_stage_fullscreen(bool fullscreen) {
+  if (!fullscreen) {
+    if (stage_dialog_) stage_dialog_->close();
+    return;
+  }
+  if (stage_dialog_) return;
+  views_->removeWidget(now_playing_stage_);
+  auto* dialog = new QDialog(this, Qt::Window);
+  dialog->setWindowTitle(tr("BeatHive · Now Playing"));
+  dialog->setAttribute(Qt::WA_DeleteOnClose, false);
+  auto* layout = new QVBoxLayout(dialog);
+  layout->setContentsMargins(0, 0, 0, 0);
+  now_playing_stage_->setParent(dialog);
+  layout->addWidget(now_playing_stage_);
+  stage_dialog_ = dialog;
+  now_playing_stage_->set_fullscreen(true);
+  connect(dialog, &QDialog::finished, this, [this, dialog] {
+    now_playing_stage_->setParent(views_);
+    views_->addWidget(now_playing_stage_);
+    now_playing_stage_->set_fullscreen(false);
+    stage_dialog_ = nullptr;
+    if (view_selector_->mode() == ViewMode::NowPlaying) views_->setCurrentWidget(now_playing_stage_);
+    dialog->deleteLater();
+  });
+  dialog->showFullScreen();
 }
 
 void MainWindow::reload_albums() {
@@ -855,7 +901,7 @@ void MainWindow::reload_tracks() {
                 : total_min >= 60    ? tr(" · %1 h %2 min").arg(total_min / 60).arg(total_min % 60)
                                      : tr(" · %1 min").arg(total_min);
     }
-  if (view_selector_->mode() != ViewMode::Tracks) {
+  if (view_selector_->mode() == ViewMode::Covers || view_selector_->mode() == ViewMode::AlbumTracks) {
     reload_albums();
     const auto n = albums_.size();
     status = (n == 1 ? tr("1 album") : tr("%1 albums").arg(n)) + " · " + status;
@@ -865,7 +911,7 @@ void MainWindow::reload_tracks() {
 }
 
 void MainWindow::update_empty_hint() {
-  const bool empty = model_.ids().empty();
+  const bool empty = model_.ids().empty() && view_selector_->mode() != ViewMode::NowPlaying;
   if (empty) {
     bool has_folders = false;
     if (auto f = db::FolderRepo(app_.db).list()) has_folders = !f->empty();
@@ -1067,6 +1113,10 @@ void MainWindow::sync_playback() {
   shown_track_ = now ? now->track : TrackId{};
   model_.set_now_playing(shown_track_);
   const Track* t = shown_track_ ? cache_.get(shown_track_) : nullptr;
+  if (stage_track_ != shown_track_) {
+    now_playing_stage_->set_track(t);
+    stage_track_ = shown_track_;
+  }
   if (t && shown_track_ != lastfm_announced_track_) {
     lastfm_announced_track_ = shown_track_;
     lastfm_.send_now_playing(*t);
@@ -1078,6 +1128,8 @@ void MainWindow::sync_playback() {
   const auto state = app_.engine.state();
   album_tracks_view_->set_playback(shown_track_, state);
   albums_grid_->set_playback(shown_track_, state);
+  if (const auto position = app_.engine.position()) now_playing_stage_->set_position(position->position, state);
+  else now_playing_stage_->set_position(std::chrono::milliseconds{0}, state);
   transport_->set_state(state);
   transport_->set_shuffle(snap.shuffle);
   transport_->set_repeat(snap.repeat);
@@ -1105,6 +1157,7 @@ void MainWindow::on_tick() {
   auto pos = app_.engine.position();
   if (!pos) return;
   transport_->set_position(pos->position, pos->duration);
+  now_playing_stage_->set_position(pos->position, app_.engine.state());
 #ifdef BH_HAS_MPRIS
   if (mpris_) {
     const auto snap = app_.controller.snapshot();

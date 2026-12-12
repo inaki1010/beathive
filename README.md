@@ -15,7 +15,7 @@ Built for big local collections: scan your folders, browse by genre/artist/album
 - **Browse & search**: sortable/reorderable track table, album and genre views, artist artwork, instant full-text search, click the stars in the Rating column to rate a track
 - **Playback**: gapless, FFmpeg decoding, queue with shuffle/repeat, "play next", play counts, optional Last.fm scrobbling, Linux MPRIS media controls
 - **Cover art**: embedded pictures, or a folder image (`cover.jpg`, `Folder.jpg`, `Front.png`, `Album - Title.jpg`, parent folder for `CD1/CD2` layouts, ...)
-- **Lyrics**: load timed `.lrc` sidecars automatically, or explicitly search LRCLIB from the Now Playing view; online lookup sends the current track metadata only after you request it
+- **Lyrics**: load timed `.lrc` sidecars automatically, or explicitly search LRCLIB from the Now Playing view, and click any line to jump to it; online lookup sends the current track metadata only after you request it
 - **Tests**: ~120 unit and UI tests, including audio continuity checks and a threaded-playback stress run
 
 Not yet: playlists UI, tag editor, equalizer / ReplayGain, media-key integration, live folder watching.
@@ -70,3 +70,7 @@ beathive ... --screenshot out.png [--autoplay-row N]           # render the wind
 ```
 
 Your library database and settings live in `~/.local/share/beathive/` (Linux), never in the repo.
+
+## Credits
+
+Lyrics are set in [Manrope](https://github.com/googlefonts/manrope), bundled under the SIL Open Font License (`src/ui/fonts/Manrope-OFL.txt`).

@@ -1,9 +1,15 @@
+#include <QFontDatabase>
 #include <QImage>
+#include <QSignalSpy>
+#include <QtTest/QtTest>
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
+#include <fstream>
 #include <numbers>
 #include <vector>
 
+#include "fs_test_util.hpp"
+#include "ui/app_services.hpp"
 #include "ui/now_playing_stage.hpp"
 #include "ui/spectrum.hpp"
 
@@ -59,4 +65,42 @@ TEST_CASE("blur_image smooths a hard edge without shifting it or changing its si
   CHECK(a > 0);  // the edge became a gradient
   CHECK(b < 255);
   CHECK(a < b);
+}
+
+TEST_CASE("now playing: clicking a lyric line asks to seek to it, in the bundled lyric font") {
+  bh::testutil::TempDir dir("stage_click");
+  auto services = bh::ui::AppServices::create(dir.path / "data", true);
+  REQUIRE(services);
+  {
+    std::ofstream lrc(dir.path / "song.lrc");
+    lrc << "[00:01.00]First line\n[00:04.50]Second line\n[00:09.25]Third line\n";
+  }
+  CoverCache covers(services.value()->db);
+  NowPlayingStage stage(covers);
+  stage.resize(900, 600);
+  bh::Track t;
+  t.id = bh::TrackId{1};
+  t.file.path = dir.path / "song.flac";
+  t.tags.title = "Song";
+  stage.set_track(&t);
+  stage.set_position(std::chrono::milliseconds{4600}, bh::playback::PlayState::Paused);  // on "Second line"
+  stage.show();
+  REQUIRE(QTest::qWaitForWindowExposed(&stage));
+  QTest::qWait(100);
+  CHECK(QFontDatabase::families().contains("Manrope"));
+
+  QSignalSpy seeks(&stage, &NowPlayingStage::seekRequested);
+  // The active line sits in the middle of the lyrics area; the stage is centred there.
+  const QImage shot = stage.grab().toImage();
+  int middle = -1;  // find the bright active line by scanning the centre column downwards
+  for (int y = shot.height() / 4; y < shot.height() * 3 / 4 && middle < 0; ++y)
+    for (int x = 0; x < shot.width(); ++x)
+      if (qGray(shot.pixel(x, y)) > 235) { middle = y + 10; break; }
+  REQUIRE(middle > 0);
+  QTest::mouseClick(&stage, Qt::LeftButton, {}, QPoint(stage.width() / 2, middle));
+  REQUIRE(seeks.count() == 1);
+  CHECK(seeks.at(0).at(0).value<std::chrono::milliseconds>() == std::chrono::milliseconds{4500});
+
+  QTest::mouseClick(&stage, Qt::LeftButton, {}, QPoint(stage.width() / 2, 40));  // the header: not a lyric
+  CHECK(seeks.count() == 1);
 }

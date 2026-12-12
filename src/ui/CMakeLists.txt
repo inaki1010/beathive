@@ -37,3 +37,6 @@ add_library(bh::ui ALIAS bh_ui)
 set_target_properties(bh_ui PROPERTIES AUTOMOC ON)
 target_include_directories(bh_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
 target_link_libraries(bh_ui PUBLIC bh::playback Qt6::Widgets Qt6::Network PRIVATE bh_warnings)
+
+# Manrope (SIL Open Font License, see fonts/Manrope-OFL.txt) for the now playing lyrics.
+qt_add_resources(bh_ui bh_ui_fonts PREFIX "/fonts" BASE fonts FILES fonts/Manrope.ttf)

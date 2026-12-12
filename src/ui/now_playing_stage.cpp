@@ -2,12 +2,14 @@
 
 #include <QFile>
 #include <QFileInfo>
+#include <QFontDatabase>
 #include <QDir>
 #include <QHBoxLayout>
 #include <QImage>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
+#include <QMouseEvent>
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QPainter>
@@ -98,27 +100,48 @@ void box_blur_pass(QImage& image, int radius, bool horizontal) {
   }
 }
 
-// The cover's most prominent vivid colour, brightened so it reads on a dark backdrop.
-QColor vivid_tint(const QImage& image, const QColor& fallback) {
+// The cover's dominant colour: the hue family covering the most of it (greys count too, so a
+// black-and-white cover gets white bars). Only lifted enough to stay visible on the dark backdrop.
+QColor cover_tint(const QImage& image) {
   struct Bucket { double weight = 0, r = 0, g = 0, b = 0; };
-  std::array<Bucket, 12> hues{};
+  std::array<Bucket, 13> buckets{};  // 12 hue families + neutral
   for (int y = 0; y < image.height(); y += 2) {
     const auto* row = reinterpret_cast<const QRgb*>(image.constScanLine(y));
     for (int x = 0; x < image.width(); x += 2) {
       const QColor c(row[x]);
       const double s = c.hsvSaturationF(), v = c.valueF();
-      if (c.hsvHue() < 0 || s < 0.18 || v < 0.15) continue;
-      auto& bucket = hues[static_cast<std::size_t>(c.hsvHue() / 30)];
-      const double weight = s * s * v;
+      if (v < 0.12) continue;  // near-black says nothing about the cover's colour
+      const bool neutral = c.hsvHue() < 0 || s < 0.15;
+      auto& bucket = buckets[neutral ? 12 : static_cast<std::size_t>(c.hsvHue() / 30)];
+      const double weight = neutral ? 0.3 : 0.3 + s;  // colour wins over grey unless the cover is mostly grey
       bucket.weight += weight;
       bucket.r += c.redF() * weight, bucket.g += c.greenF() * weight, bucket.b += c.blueF() * weight;
     }
   }
-  const auto best = std::max_element(hues.begin(), hues.end(), [](const Bucket& a, const Bucket& b) { return a.weight < b.weight; });
-  if (best->weight < 1.0) return fallback;
+  const auto best = std::max_element(buckets.begin(), buckets.end(), [](const Bucket& a, const Bucket& b) { return a.weight < b.weight; });
+  if (best->weight <= 0) return QColor(235, 235, 240);
   const QColor avg = QColor::fromRgbF(static_cast<float>(best->r / best->weight), static_cast<float>(best->g / best->weight),
                                       static_cast<float>(best->b / best->weight));
-  return QColor::fromHsvF(avg.hsvHueF(), std::max(0.55f, avg.hsvSaturationF()), std::max(0.92f, avg.valueF()));
+  if (best == buckets.end() - 1) return QColor::fromHsvF(avg.hsvHueF(), std::min(0.12f, avg.hsvSaturationF()), std::max(0.85f, avg.valueF()));
+  return QColor::fromHsvF(avg.hsvHueF(), std::clamp(avg.hsvSaturationF(), 0.4f, 0.95f), std::max(0.8f, avg.valueF()));
+}
+
+// The bundled Manrope (OFL) for lyrics; falls back to the UI font if it can't be loaded.
+QFont lyric_font(const QFont& fallback, int pixel_size) {
+  static const QString family = [] {
+    const int id = QFontDatabase::addApplicationFont(QStringLiteral(":/fonts/Manrope.ttf"));
+    const auto families = id < 0 ? QStringList{} : QFontDatabase::applicationFontFamilies(id);
+    return families.isEmpty() ? QString() : families.front();
+  }();
+  QFont font = fallback;
+  if (!family.isEmpty()) {
+    font = QFont(family);
+    font.setVariableAxis(QFont::Tag("wght"), 800);
+  }
+  font.setPixelSize(pixel_size);
+  font.setWeight(QFont::ExtraBold);
+  font.setLetterSpacing(QFont::PercentageSpacing, 98);
+  return font;
 }
 
 QPixmap rounded_cover(const QPixmap& cover, int size, qreal dpr) {
@@ -168,6 +191,7 @@ NowPlayingStage::NowPlayingStage(CoverCache& covers, QWidget* parent) : QWidget(
   setAttribute(Qt::WA_StyledBackground);
   setAttribute(Qt::WA_OpaquePaintEvent);
   setMinimumSize(520, 360);
+  setMouseTracking(true);
 
   cover_ = new QLabel(this);
   cover_->setObjectName("stage_cover");
@@ -188,6 +212,7 @@ NowPlayingStage::NowPlayingStage(CoverCache& covers, QWidget* parent) : QWidget(
   fullscreen_button_ = new QPushButton(tr("⛶  Fullscreen"), this);
   fullscreen_button_->setObjectName("stage_button");
   fullscreen_button_->setCursor(Qt::PointingHandCursor);
+  for (auto* button : {online_button_, fullscreen_button_}) button->setFixedHeight(32);
   connect(online_button_, &QPushButton::clicked, this, &NowPlayingStage::find_online_lyrics);
   connect(fullscreen_button_, &QPushButton::clicked, this, [this] { emit fullscreenRequested(!fullscreen_); });
 
@@ -195,19 +220,17 @@ NowPlayingStage::NowPlayingStage(CoverCache& covers, QWidget* parent) : QWidget(
   names->setSpacing(2);
   names->addWidget(title_);
   names->addWidget(artist_);
+  names->addWidget(status_);
   auto* top = new QHBoxLayout;
   top->setSpacing(16);
-  top->addWidget(cover_);
+  top->addWidget(cover_, 0, Qt::AlignTop);
   top->addLayout(names, 1);
+  top->addWidget(online_button_, 0, Qt::AlignTop);
   top->addWidget(fullscreen_button_, 0, Qt::AlignTop);
-  auto* bottom = new QHBoxLayout;
-  bottom->addWidget(status_, 1);
-  bottom->addWidget(online_button_);
   auto* layout = new QVBoxLayout(this);
-  layout->setContentsMargins(24, 20, 24, 18);
+  layout->setContentsMargins(24, 20, 24, 0);
   layout->addLayout(top);
   layout->addStretch();
-  layout->addLayout(bottom);
 
   animation_ = new QTimer(this);
   animation_->setTimerType(Qt::PreciseTimer);
@@ -259,8 +282,8 @@ void NowPlayingStage::set_track(const Track* track) {
       if (!cover.isNull()) {
         const QImage small = cover.toImage().convertToFormat(QImage::Format_RGB32)
                                  .scaled(160, 160, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
-        blurred_cover_ = blur_image(small, 11);
-        tint_ = vivid_tint(small, theme().accent);
+        blurred_cover_ = blur_image(small, 8);
+        tint_ = cover_tint(small);
         cover_->setPixmap(rounded_cover(cover, cover_->width(), devicePixelRatioF()));
         cover_->show();
       }
@@ -354,6 +377,8 @@ void NowPlayingStage::find_online_lyrics() {
 
 void NowPlayingStage::set_lyrics(std::vector<LyricLine> lines, const QString& message) {
   lines_ = std::move(lines);
+  hovered_line_ = -1;
+  unsetCursor();
   lyric_layout_size_ = {};
   snap_scroll_ = true;
   lyric_status_ = message;
@@ -385,15 +410,52 @@ void NowPlayingStage::hideEvent(QHideEvent*) { animation_->stop(); }
 
 void NowPlayingStage::resizeEvent(QResizeEvent*) { background_ = {}; }
 
+int NowPlayingStage::line_at(QPoint pos) const {
+  const QRect area = lyrics_area();
+  if (!area.contains(pos) || line_tops_.size() != lines_.size()) return -1;
+  const double center_y = area.center().y();
+  for (std::size_t i = 0; i < lines_.size(); ++i) {
+    const double h = line_heights_[i];
+    const double y = center_y + (line_tops_[i] + h / 2 - scroll_);
+    if (std::abs(pos.y() - y) <= h / 2 + 6) return static_cast<int>(i);
+  }
+  return -1;
+}
+
+void NowPlayingStage::mousePressEvent(QMouseEvent* event) {
+  const int line = event->button() == Qt::LeftButton && track_id_ ? line_at(event->position().toPoint()) : -1;
+  if (line < 0) return QWidget::mousePressEvent(event);
+  const auto at = lines_[static_cast<std::size_t>(line)].time;
+  emit seekRequested(at);
+  set_position(at, state_);  // move the lyrics now rather than on the next position update
+  event->accept();
+}
+
+void NowPlayingStage::mouseMoveEvent(QMouseEvent* event) {
+  const int line = track_id_ ? line_at(event->position().toPoint()) : -1;
+  if (line != hovered_line_) {
+    hovered_line_ = line;
+    if (line >= 0) setCursor(Qt::PointingHandCursor);
+    else unsetCursor();
+    update();
+  }
+  QWidget::mouseMoveEvent(event);
+}
+
+void NowPlayingStage::leaveEvent(QEvent*) {
+  hovered_line_ = -1;
+  unsetCursor();
+  update();
+}
+
 QRect NowPlayingStage::spectrum_area() const {
-  const int bottom = std::min(status_->geometry().top(), online_button_->geometry().top()) - 6;
-  const int h = std::clamp(height() / 6, 64, 180);
-  return QRect(24, bottom - h, width() - 48, h);
+  const int h = std::clamp(height() / 7, 56, 150);
+  return QRect(0, height() - h, width(), h);
 }
 
 QRect NowPlayingStage::lyrics_area() const {
-  const int top = std::max(cover_->geometry().bottom(), artist_->geometry().bottom()) + 12;
-  const int bottom = spectrum_area().top() - 4;
+  const int top = std::max({cover_->geometry().bottom(), status_->geometry().bottom(), online_button_->geometry().bottom()}) + 12;
+  const int bottom = spectrum_area().top() - 8;
   return QRect(32, top, width() - 64, std::max(40, bottom - top));
 }
 
@@ -403,9 +465,7 @@ void NowPlayingStage::layout_lyrics() {
   lyric_layout_size_ = area.size();
   line_tops_.clear();
   line_heights_.clear();
-  QFont font = this->font();
-  font.setPixelSize(std::clamp(area.height() / 9, 22, 54));
-  font.setWeight(QFont::Bold);
+  const QFont font = lyric_font(this->font(), std::clamp(area.height() / 9, 22, 54));
   const QFontMetrics metrics(font);
   const int gap = font.pixelSize() * 3 / 5;
   int y = 0;
@@ -492,14 +552,12 @@ void NowPlayingStage::paint_background(QPainter& p) {
 }
 
 void NowPlayingStage::paint_lyrics(QPainter& p, const QRect& area) {
-  QFont font = this->font();
-  font.setPixelSize(std::clamp(area.height() / 9, 22, 54));
-  font.setWeight(QFont::Bold);
+  const QFont font = lyric_font(this->font(), std::clamp(area.height() / 9, 22, 54));
   p.setFont(font);
   const double center_y = area.center().y();
 
   if (lines_.empty()) {
-    QFont small = font;
+    QFont small = this->font();
     small.setPixelSize(std::clamp(area.height() / 14, 16, 26));
     small.setWeight(QFont::Medium);
     p.setFont(small);
@@ -519,7 +577,8 @@ void NowPlayingStage::paint_lyrics(QPainter& p, const QRect& area) {
     const double emphasis = smoothstep(1.0 - distance / pitch);
     const double edge = std::pow(std::clamp(1.0 - distance / (area.height() * 0.55), 0.0, 1.0), 1.4);
     const double scale = 0.84 + 0.16 * emphasis;
-    const int alpha = static_cast<int>(255 * (0.34 + 0.66 * emphasis) * edge);
+    const double hover = static_cast<int>(i) == hovered_line_ ? 0.4 : 0.0;
+    const int alpha = static_cast<int>(255 * std::min(1.0, 0.34 + hover + 0.66 * emphasis) * edge);
     if (alpha <= 2) continue;
 
     const QRectF box(-area.width() / 2.0, -h / 2, area.width(), h);
@@ -527,8 +586,6 @@ void NowPlayingStage::paint_lyrics(QPainter& p, const QRect& area) {
     p.save();
     p.translate(area.center().x(), y);
     p.scale(scale, scale);
-    p.setPen(QColor(0, 0, 0, alpha / 3));
-    p.drawText(box.translated(0, 2), Qt::AlignCenter | Qt::TextWordWrap, text);
     p.setPen(QColor(255, 255, 255, alpha));
     p.drawText(box, Qt::AlignCenter | Qt::TextWordWrap, text);
     p.restore();
@@ -543,38 +600,32 @@ void NowPlayingStage::paint_spectrum(QPainter& p, const QRect& area) {
   const int half = static_cast<int>(levels.size());
   const int total = half * 2;
   const double slot = static_cast<double>(area.width()) / total;
-  const double bar_w = std::max(2.0, slot * 0.56);
-  const double baseline = area.top() + area.height() * 0.74;
-  const double max_h = baseline - area.top();
-  const double reflection_h = area.bottom() - baseline;
+  const double bar_w = std::max(2.0, slot * 0.6);
+  const double floor = area.top() + area.height();  // the window's bottom edge
+  const double max_h = area.height() - 8;
 
-  QLinearGradient body(0, baseline, 0, area.top());
-  QColor low = tint_, high = mix(tint_, Qt::white, 0.55);
-  low.setAlpha(210);
-  high.setAlpha(250);
+  QLinearGradient body(0, floor, 0, area.top());
+  QColor low = tint_, high = mix(tint_, Qt::white, 0.2);
+  low.setAlpha(150);
+  high.setAlpha(245);
   body.setColorAt(0, low);
   body.setColorAt(1, high);
-  QLinearGradient mirror(0, baseline, 0, area.bottom());
-  QColor faint = tint_, gone = tint_;
-  faint.setAlpha(70);
-  gone.setAlpha(0);
-  mirror.setColorAt(0, faint);
-  mirror.setColorAt(1, gone);
+  const QColor cap = mix(tint_, Qt::white, 0.45);
 
   p.setPen(Qt::NoPen);
   for (int i = 0; i < total; ++i) {
     // Bass in the middle, treble spreading out to both edges.
     const auto band = static_cast<std::size_t>(i < half ? half - 1 - i : i - half);
-    const double level = levels[band];
-    const double h = std::max(bar_w, level * max_h);
+    const double h = std::max(3.0, levels[band] * max_h);
     const double x = area.left() + i * slot + (slot - bar_w) / 2;
     p.setBrush(body);
-    p.drawRoundedRect(QRectF(x, baseline - h, bar_w, h), bar_w / 2, bar_w / 2);
-    p.setBrush(mirror);
-    p.drawRoundedRect(QRectF(x, baseline + 3, bar_w, std::min(reflection_h, h * 0.45)), bar_w / 2, bar_w / 2);
+    // Rounded on top only: the rounded bottom hangs off the edge of the window.
+    p.drawRoundedRect(QRectF(x, floor - h, bar_w, h + bar_w), bar_w / 2, bar_w / 2);
     if (peaks[band] > 0.03) {
-      p.setBrush(QColor(255, 255, 255, static_cast<int>(120 + 110 * peaks[band])));
-      p.drawRoundedRect(QRectF(x, baseline - peaks[band] * max_h - 6, bar_w, 2.5), 1.25, 1.25);
+      QColor c = cap;
+      c.setAlpha(static_cast<int>(110 + 120 * peaks[band]));
+      p.setBrush(c);
+      p.drawRoundedRect(QRectF(x, floor - peaks[band] * max_h - 6, bar_w, 2.5), 1.25, 1.25);
     }
   }
 }

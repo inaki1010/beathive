@@ -407,6 +407,12 @@ void MainWindow::build_ui() {
   });
   connect(view_selector_, &ViewSelector::modeChanged, this, &MainWindow::set_view_mode);
   connect(now_playing_stage_, &NowPlayingStage::fullscreenRequested, this, &MainWindow::set_stage_fullscreen);
+  connect(now_playing_stage_, &NowPlayingStage::seekRequested, this, [this](std::chrono::milliseconds at) {
+    app_.engine.seek(at);
+#ifdef BH_HAS_MPRIS
+    if (mpris_) mpris_->notify_seeked(at);
+#endif
+  });
   connect(albums_grid_, &TileGrid::play_requested, this, [this](int i, int row, bool album_current) {
     if (album_current) app_.controller.toggle_pause();
     else play_ids(album_track_ids(albums_[static_cast<std::size_t>(i)]), row);

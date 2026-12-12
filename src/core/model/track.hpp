@@ -130,6 +130,8 @@ struct AlbumSummary {
   std::optional<int> year;
   std::chrono::milliseconds total_duration{0};
   ArtId art;
+  std::int64_t added_unix = 0;  // newest date added among its tracks
+  std::int64_t plays = 0;       // play counts of its tracks, summed
 };
 
 struct ArtistSummary {

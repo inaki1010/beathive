@@ -25,6 +25,8 @@ Switch with Ctrl+1 to Ctrl+6:
 
 An artist sidebar (F8) and filter browser (F7) narrow any view. Ctrl+F searches the whole library.
 
+**View ▸ Sort** orders artists (name A–Z or Z–A, most songs, most albums), albums (by artist then title or then oldest first, title, release date, recently added, most played, most songs), genres and playlists.
+
 ### Playlists
 - The **Playlists** tab lists them. Create one with **New Playlist** there, or right-click songs ▸ **Add to Playlist ▸ New Playlist…**.
 - Add songs with right-click ▸ **Add to Playlist**, or drag them onto a playlist in the sidebar (turn the sidebar list on in **Personalize**).

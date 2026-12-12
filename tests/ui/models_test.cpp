@@ -166,3 +166,42 @@ TEST_CASE("album tiles describe their album") {
   CHECK(album_item(untagged).title == "[Unknown Album]");
   CHECK(album_item(untagged).subtitle == "Unknown Artist");
 }
+
+#include "ui/library_sort.hpp"
+TEST_CASE("browse sorting: names in natural order, unknowns last, dates and counts") {
+  using namespace bh;
+  using namespace bh::ui;
+  std::vector<ArtistSummary> artists{{"beta", 1, 9}, {"", 5, 50}, {"Alpha", 3, 3}, {"alpha 10", 1, 1}, {"Alpha 2", 2, 2}};
+  sort_artists(artists, ArtistSort::NameAsc);
+  CHECK(artists[0].name == "Alpha");
+  CHECK(artists[1].name == "Alpha 2");   // numeric: 2 before 10
+  CHECK(artists[2].name == "alpha 10");
+  CHECK(artists.back().name.empty());    // unknown artist last
+  sort_artists(artists, ArtistSort::NameDesc);
+  CHECK(artists[0].name == "beta");
+  CHECK(artists.back().name.empty());
+  sort_artists(artists, ArtistSort::MostTracks);
+  CHECK(artists[0].name == "beta");
+
+  auto album = [](std::string artist, std::string title, std::optional<int> year, std::int64_t added = 0) {
+    AlbumSummary a;
+    a.key = {std::move(artist), std::move(title)};
+    a.year = year;
+    a.added_unix = added;
+    return a;
+  };
+  std::vector<AlbumSummary> albums{album("B", "Zeta", 2001, 5), album("A", "Later", 2010, 1), album("A", "Earlier", 1999, 9),
+                                   album("A", "Undated", std::nullopt, 2)};
+  sort_albums(albums, AlbumSort::ArtistYear);
+  CHECK(albums[0].key.album == "Earlier");
+  CHECK(albums[1].key.album == "Later");
+  CHECK(albums[2].key.album == "Undated");  // undated after the dated ones of that artist
+  CHECK(albums[3].key.album_artist == "B");
+  sort_albums(albums, AlbumSort::Newest);
+  CHECK(albums[0].key.album == "Later");
+  CHECK(albums.back().key.album == "Undated");
+  sort_albums(albums, AlbumSort::RecentlyAdded);
+  CHECK(albums[0].key.album == "Earlier");
+  sort_albums(albums, AlbumSort::TitleDesc);
+  CHECK(albums[0].key.album == "Zeta");
+}

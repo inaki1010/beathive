@@ -23,6 +23,7 @@
 #include "ui/genres_view.hpp"
 #include "ui/glyphs.hpp"
 #include "ui/library_service.hpp"
+#include "ui/library_sort.hpp"
 #include "ui/lastfm_scrobbler.hpp"
 #ifdef BH_HAS_MPRIS
 #include "ui/mpris_bridge.hpp"
@@ -125,6 +126,7 @@ class MainWindow : public QMainWindow {
   void export_m3u(PlaylistId id);
   void equalizer_dialog();
   void apply_audio_settings();
+  void build_sort_menu(QMenu* menu);
   EqualizerSettings equalizer_settings() const;
   void personalize_dialog();
   Personalization personalization() const;  // what is in effect now
@@ -202,6 +204,10 @@ class MainWindow : public QMainWindow {
   PlaylistHead* playlist_head_;
   QAction* playlists_view_action_;
   ViewMode last_library_mode_ = ViewMode::Tracks;
+  ArtistSort artist_sort_ = ArtistSort::NameAsc;
+  AlbumSort album_sort_ = AlbumSort::ArtistTitle;
+  GenreSort genre_sort_ = GenreSort::Biggest;
+  PlaylistSort playlist_sort_ = PlaylistSort::NameAsc;
   std::vector<std::size_t> playlist_rows_;
 };
 

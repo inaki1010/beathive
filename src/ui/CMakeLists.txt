@@ -17,6 +17,7 @@ add_library(bh_ui STATIC
   glyphs.cpp
   library_dialog.cpp
   library_service.cpp
+  library_sort.cpp
   lastfm_dialog.cpp
   lastfm_scrobbler.cpp
   lyrics_service.cpp

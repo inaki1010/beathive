@@ -711,6 +711,8 @@ void MainWindow::build_menus() {
   connect(playlists_view_action_, &QAction::triggered, this, [this] { view_selector_->set_mode(ViewMode::Playlists); });
   connect(now_playing_view_action_, &QAction::triggered, this, [this] { view_selector_->set_mode(ViewMode::NowPlaying); });
   view->addSeparator();
+  build_sort_menu(view->addMenu(tr("S&ort")));
+  view->addSeparator();
   auto* personalize = view->addAction(tr("&Personalize…"), QKeySequence(Qt::CTRL | Qt::Key_Comma), this, &MainWindow::personalize_dialog);
   personalize->setMenuRole(QAction::PreferencesRole);
   view->addSeparator();
@@ -913,6 +915,7 @@ void MainWindow::set_loved(const std::vector<TrackId>& ids, bool loved) {
 void MainWindow::reload_playlists() {
   auto list = db::PlaylistRepo(app_.db).list();
   playlists_ = list ? std::move(*list) : std::vector<Playlist>{};
+  sort_playlists(playlists_, playlist_sort_);
   nav_->set_playlists(playlists_);
   if (open_playlist_ && std::none_of(playlists_.begin(), playlists_.end(), [this](const Playlist& p) { return p.id == *open_playlist_; }))
     open_playlist_.reset();
@@ -1218,6 +1221,43 @@ void MainWindow::restore_settings() {
   main_split_->widget(2)->setVisible(side_action_->isChecked());
 }
 
+// View ▸ Sort: how artists, albums, genres and playlists are ordered. Each group is a set of
+// radio items saved under sort/ in the settings.
+void MainWindow::build_sort_menu(QMenu* menu) {
+  auto group = [&]<typename E>(const QString& title, const char* key, E& field, std::initializer_list<std::pair<E, QString>> choices) {
+    menu->addSection(title);
+    field = static_cast<E>(settings_.value(QString("sort/") + key, static_cast<int>(field)).toInt());
+    auto* g = new QActionGroup(menu);
+    for (const auto& [value, label] : choices) {
+      auto* a = menu->addAction(label);
+      a->setCheckable(true);
+      a->setChecked(value == field);
+      g->addAction(a);
+      connect(a, &QAction::triggered, this, [this, key, &field, value] {
+        field = value;
+        settings_.setValue(QString("sort/") + key, static_cast<int>(value));
+        artists_stale_ = true;
+        reload_playlists();
+        reload_all();
+      });
+    }
+  };
+  group(tr("Artists"), "artists", artist_sort_,
+        {{ArtistSort::NameAsc, tr("Name, A to Z")}, {ArtistSort::NameDesc, tr("Name, Z to A")},
+         {ArtistSort::MostTracks, tr("Most songs")}, {ArtistSort::MostAlbums, tr("Most albums")}});
+  group(tr("Albums"), "albums", album_sort_,
+        {{AlbumSort::ArtistTitle, tr("Artist, then title")}, {AlbumSort::ArtistYear, tr("Artist, then oldest first")},
+         {AlbumSort::TitleAsc, tr("Title, A to Z")}, {AlbumSort::TitleDesc, tr("Title, Z to A")},
+         {AlbumSort::Newest, tr("Release date, newest first")}, {AlbumSort::Oldest, tr("Release date, oldest first")},
+         {AlbumSort::RecentlyAdded, tr("Recently added")}, {AlbumSort::MostPlayed, tr("Most played")},
+         {AlbumSort::MostTracks, tr("Most songs")}});
+  group(tr("Genres"), "genres", genre_sort_,
+        {{GenreSort::Biggest, tr("Biggest first")}, {GenreSort::NameAsc, tr("Name, A to Z")}, {GenreSort::NameDesc, tr("Name, Z to A")}});
+  group(tr("Playlists"), "playlists", playlist_sort_,
+        {{PlaylistSort::NameAsc, tr("Name, A to Z")}, {PlaylistSort::NameDesc, tr("Name, Z to A")},
+         {PlaylistSort::Newest, tr("Newest first")}});
+}
+
 // ReplayGain and equalizer settings: QSettings is the source of truth, this pushes it to playback.
 void MainWindow::apply_audio_settings() {
   const auto mode = static_cast<ReplayGainMode>(std::clamp(settings_.value("playback/replay_gain", 0).toInt(), 0, 2));
@@ -1338,6 +1378,7 @@ void MainWindow::reload_all() {
     db::TrackFilter all;  // the sidebar lists every artist that matches the search, whatever is selected
     all.search = stdstr(search_->text());
     if (auto artists = db::Query(app_.db).artists(all)) {
+      sort_artists(*artists, artist_sort_);
       std::map<std::string, QIcon> icons;
       for (const auto& artist : *artists) {
         db::TrackFilter by_artist = all;
@@ -1430,7 +1471,7 @@ void MainWindow::reload_genres() {
   auto genres = q.genres(filter);
   genres_ = genres ? std::move(*genres) : std::vector<db::GenreCount>{};
   // Biggest genres first: the long tail of one-off tags sinks to the bottom.
-  std::stable_sort(genres_.begin(), genres_.end(), [](const db::GenreCount& a, const db::GenreCount& b) { return a.track_count > b.track_count; });
+  sort_genres(genres_, genre_sort_);
 
   if (selected_genre_) {
     auto it = std::find_if(genres_.begin(), genres_.end(), [this](const db::GenreCount& g) {
@@ -1513,6 +1554,7 @@ void MainWindow::show_genre_menu(const std::string& genre, const QPoint& global)
 void MainWindow::reload_albums() {
   auto albums = db::Query(app_.db).albums(current_filter());
   albums_ = albums ? std::move(*albums) : std::vector<AlbumSummary>{};
+  sort_albums(albums_, album_sort_);
   if (view_selector_->mode() == ViewMode::Covers || view_selector_->mode() == ViewMode::Genres) {
     std::vector<TileItem> items;
     for (const auto& a : albums_) items.push_back(album_item(a));

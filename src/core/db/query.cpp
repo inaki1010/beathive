@@ -276,7 +276,7 @@ Result<std::vector<AlbumSummary>> Query::albums(const TrackFilter& flt) {
   BH_TRY(for_each_row(db_,
       "SELECT t.album_artist_key, t.album, COUNT(*), MIN(t.year), SUM(t.duration_ms), "
       "COALESCE((SELECT a.art_id FROM album_cover a WHERE a.album_artist_key = t.album_artist_key AND a.album = t.album), "
-      "MIN(t.art_id)) "
+      "MIN(t.art_id)), MAX(t.date_added), SUM(t.play_count) "
       "FROM track t WHERE " + w.sql +
           " GROUP BY t.album_artist_key COLLATE NOCASE, t.album COLLATE NOCASE "
           "ORDER BY t.album_artist_key COLLATE NOCASE, t.album COLLATE NOCASE",
@@ -287,6 +287,8 @@ Result<std::vector<AlbumSummary>> Query::albums(const TrackFilter& flt) {
         a.year = s.opt_int(3);
         a.total_duration = std::chrono::milliseconds{s.i64(4)};
         a.art = ArtId{s.is_null(5) ? 0 : s.i64(5)};
+        a.added_unix = s.is_null(6) ? 0 : s.i64(6);
+        a.plays = s.is_null(7) ? 0 : s.i64(7);
         out.push_back(std::move(a));
       }));
   return out;

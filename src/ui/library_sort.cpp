@@ -1,6 +1,5 @@
 #include "ui/library_sort.hpp"
 
-#include <QCollator>
 #include <algorithm>
 
 #include "ui/qt_util.hpp"
@@ -8,14 +7,33 @@
 namespace bh::ui {
 
 namespace {
-int compare(const std::string& a, const std::string& b) {
-  static const QCollator collator = [] {
-    QCollator c;
-    c.setCaseSensitivity(Qt::CaseInsensitive);
-    c.setNumericMode(true);
-    return c;
-  }();
-  return collator.compare(qs(a), qs(b));
+// Natural, case-insensitive order: runs of digits compare as numbers ("Vol. 2" < "Vol. 10").
+// Done by hand rather than with QCollator, whose numeric mode depends on the system locale.
+int compare(const std::string& a_utf8, const std::string& b_utf8) {
+  const QString a = qs(a_utf8), b = qs(b_utf8);
+  qsizetype i = 0, j = 0;
+  while (i < a.size() && j < b.size()) {
+    if (a[i].isDigit() && b[j].isDigit()) {
+      qsizetype i2 = i, j2 = j;
+      while (i2 < a.size() && a[i2].isDigit()) ++i2;
+      while (j2 < b.size() && b[j2].isDigit()) ++j2;
+      // Compare the numbers by value: strip leading zeros, then length, then digits.
+      QStringView x = QStringView(a).mid(i, i2 - i), y = QStringView(b).mid(j, j2 - j);
+      while (x.size() > 1 && x[0] == u'0') x = x.mid(1);
+      while (y.size() > 1 && y[0] == u'0') y = y.mid(1);
+      if (x.size() != y.size()) return x.size() < y.size() ? -1 : 1;
+      if (const int c = x.compare(y); c != 0) return c;
+      i = i2;
+      j = j2;
+      continue;
+    }
+    const int c = QStringView(a).mid(i, 1).compare(QStringView(b).mid(j, 1), Qt::CaseInsensitive);
+    if (c != 0) return c;
+    ++i;
+    ++j;
+  }
+  if (i < a.size() || j < b.size()) return i < a.size() ? 1 : -1;
+  return QString::compare(a, b, Qt::CaseSensitive);  // only case differs: keep it stable
 }
 // Unknown values (empty names, no year) go last whichever way the list runs.
 bool empty_last(const std::string& a, const std::string& b, bool& decided) {

@@ -36,6 +36,7 @@ if(TARGET bh_ui)
     ui/models_test.cpp
     ui/main_window_test.cpp
     ui/widgets_test.cpp
+    ui/spectrum_test.cpp
   )
   target_compile_definitions(bh_ui_tests PRIVATE BH_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
   target_include_directories(bh_ui_tests PRIVATE unit)

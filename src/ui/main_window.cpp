@@ -246,6 +246,7 @@ void MainWindow::build_ui() {
   views_->addWidget(albums_grid_);
   views_->addWidget(genres_view_);
   now_playing_stage_ = new NowPlayingStage(covers_, center);
+  now_playing_stage_->set_audio_tap([this](std::span<float> out) { return app_.engine.recent_samples(out); });
   views_->addWidget(now_playing_stage_);
   clay->addWidget(views_, 1);
   empty_state_->setParent(center);
@@ -810,6 +811,7 @@ void MainWindow::set_stage_fullscreen(bool fullscreen) {
   layout->setContentsMargins(0, 0, 0, 0);
   now_playing_stage_->setParent(dialog);
   layout->addWidget(now_playing_stage_);
+  now_playing_stage_->show();  // removeWidget() hid it explicitly; without this the dialog stays empty
   stage_dialog_ = dialog;
   now_playing_stage_->set_fullscreen(true);
   connect(dialog, &QDialog::finished, this, [this, dialog] {

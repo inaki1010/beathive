@@ -67,9 +67,10 @@ QListWidget::item:selected:!active { background: @tint@; color: @text@; }
 #np_artist { color: @text@; font-size: 14px; }
 #np_album { color: @dim@; font-size: 13px; }
 #now_playing, #queue_box { background: @panel@; }
-#stage_title { color: @text@; font-size: 26px; font-weight: 700; background: transparent; }
-#stage_artist { color: @dim@; font-size: 16px; background: transparent; }
-#stage_status { color: @dim@; background: transparent; }
+#stage_title { color: #ffffff; font-size: 24px; font-weight: 700; background: transparent; }
+#stage_artist { color: rgba(255, 255, 255, 0.68); font-size: 15px; background: transparent; }
+#stage_status { color: rgba(255, 255, 255, 0.55); background: transparent; }
+#stage_cover { background: transparent; }
 #empty_state { background: @base@; }
 #queue_head { background: @panel@; border-top: 1px solid @border@; }
 QLabel#badge { background: @raised@; color: @dim@; border: 1px solid @border@; border-radius: 9px; padding: 2px 8px;
@@ -115,6 +116,11 @@ QPushButton[segment="true"]:checked { background: @raised@; color: @text@; }
 QPushButton[accent="true"]:hover { background: @accent@; border-color: @text@; }
 QPushButton#flat { background: transparent; border: none; color: @dim@; padding: 3px 8px; }
 QPushButton#flat:hover { color: @text@; background: @hover@; }
+QPushButton#stage_button { background: rgba(255, 255, 255, 0.10); color: #ffffff; border: 1px solid rgba(255, 255, 255, 0.18);
+                           border-radius: 15px; padding: 6px 16px; }
+QPushButton#stage_button:hover { background: rgba(255, 255, 255, 0.18); border-color: rgba(255, 255, 255, 0.32); }
+QPushButton#stage_button:pressed { background: rgba(255, 255, 255, 0.26); }
+QPushButton#stage_button:disabled { color: rgba(255, 255, 255, 0.35); background: rgba(255, 255, 255, 0.05); }
 
 QStatusBar { background: @bg@; color: @dim@; border-top: 1px solid @border@; font-size: 12px; }
 QStatusBar::item { border: none; }

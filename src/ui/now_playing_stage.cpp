@@ -215,13 +215,20 @@ NowPlayingStage::NowPlayingStage(CoverCache& covers, LyricsService& lyrics, QWid
   };
   online_button_ = button(tr("Find lyrics online"), false);
   online_button_->setToolTip(tr("Searches lrclib.net (sends the title, artist, album and length) and saves the lyrics next to the song"));
+  lyrics_button_ = button(tr("Lyrics"), true);
+  lyrics_button_->setToolTip(tr("Show the lyrics; turn off for just the cover, centred"));
   layout_button_ = button(tr("Album view"), true);
   layout_button_->setToolTip(tr("Show a large cover, title and artist beside the lyrics"));
   controls_button_ = button(tr("Controls"), true);
   controls_button_->setToolTip(tr("Show playback controls"));
   fullscreen_button_ = button(tr("⛶  Fullscreen"), false);
   connect(online_button_, &QPushButton::clicked, this, &NowPlayingStage::find_online_lyrics);
-  connect(layout_button_, &QPushButton::toggled, this, [this](bool on) { set_layout(on ? Layout::Album : Layout::Lyrics); });
+  connect(layout_button_, &QPushButton::toggled, this, [this](bool on) {
+    set_layout(on ? Layout::Album : Layout::Lyrics);
+  });
+  connect(lyrics_button_, &QPushButton::toggled, this, [this](bool on) {
+    set_layout(on ? (layout_button_->isChecked() ? Layout::Album : Layout::Lyrics) : Layout::Cover);
+  });
   connect(controls_button_, &QPushButton::toggled, this, &NowPlayingStage::set_controls_enabled);
   connect(fullscreen_button_, &QPushButton::clicked, this, [this] { emit fullscreenRequested(!fullscreen_); });
 
@@ -235,7 +242,7 @@ NowPlayingStage::NowPlayingStage(CoverCache& covers, LyricsService& lyrics, QWid
   top->addWidget(cover_, 0, Qt::AlignTop);
   top->addSpacing(4);
   top->addLayout(names, 1);
-  for (auto* b : {online_button_, layout_button_, controls_button_, fullscreen_button_}) top->addWidget(b, 0, Qt::AlignTop);
+  for (auto* b : {online_button_, lyrics_button_, layout_button_, controls_button_, fullscreen_button_}) top->addWidget(b, 0, Qt::AlignTop);
   auto* layout = new QVBoxLayout(this);
   layout->setContentsMargins(24, 20, 24, 0);
   layout->addLayout(top);
@@ -417,17 +424,19 @@ void NowPlayingStage::set_controls_enabled(bool on) {
 }
 
 void NowPlayingStage::update_chrome() {
-  const bool album = layout_ == Layout::Album;
+  const bool album = layout_ != Layout::Lyrics;
   cover_->setVisible(!album && !cover_art_.isNull());
   title_->setVisible(!album || !track_.id);
   artist_->setVisible(!album);
-  online_button_->setVisible(track_.id && !has_lyrics_file_);
+  online_button_->setVisible(track_.id && !has_lyrics_file_ && layout_ != Layout::Cover);
+  layout_button_->setVisible(layout_ != Layout::Cover);
   online_button_->setEnabled(!searching_ && !track_title_.isEmpty() && !track_artist_.isEmpty());
   online_button_->setText(searching_ ? tr("Searching…") : tr("Find lyrics online"));
   controls_button_->setVisible(fullscreen_);
   {
-    const QSignalBlocker a(layout_button_), b(controls_button_);
-    layout_button_->setChecked(album);
+    const QSignalBlocker a(layout_button_), b(controls_button_), l(lyrics_button_);
+    if (layout_ != Layout::Cover) layout_button_->setChecked(album);
+    lyrics_button_->setChecked(layout_ != Layout::Cover);
     controls_button_->setChecked(controls_enabled_);
   }
   controls_->setVisible(fullscreen_ && controls_enabled_);
@@ -490,6 +499,7 @@ void NowPlayingStage::keyPressEvent(QKeyEvent* event) {
 }
 
 int NowPlayingStage::line_at(QPoint pos) const {
+  if (layout_ == Layout::Cover) return -1;
   const QRect area = lyrics_area();
   if (!area.contains(pos) || line_tops_.size() != lines_.size()) return -1;
   const double center_y = area.center().y();
@@ -534,7 +544,7 @@ QRect NowPlayingStage::spectrum_area() const {
 }
 
 void NowPlayingStage::place_controls() {
-  if (layout_ == Layout::Album) {
+  if (layout_ != Layout::Lyrics) {
     controls_layout_->setDirection(QBoxLayout::TopToBottom);
     controls_layout_->setContentsMargins(0, 0, 0, 0);
     controls_layout_->setSpacing(4);
@@ -603,6 +613,7 @@ QRect NowPlayingStage::content_area() const {
 
 QRect NowPlayingStage::album_column() const {
   const QRect c = content_area();
+  if (layout_ == Layout::Cover) return c;  // no lyrics: the cover takes the middle
   return QRect(c.left() + 24, c.top(), static_cast<int>(c.width() * 0.4), c.height());
 }
 
@@ -615,7 +626,7 @@ QRect NowPlayingStage::lyrics_area() const {
 
 int NowPlayingStage::lyric_pixel_size() const {
   const QRect area = lyrics_area();
-  if (layout_ == Layout::Album) return std::clamp(std::min(area.height() / 10, area.width() / 14), 20, 46);
+  if (layout_ != Layout::Lyrics) return std::clamp(std::min(area.height() / 10, area.width() / 14), 20, 46);
   return std::clamp(area.height() / 9, 22, 54);
 }
 
@@ -628,7 +639,7 @@ void NowPlayingStage::layout_lyrics() {
   const QFont font = lyric_font(this->font(), lyric_pixel_size());
   const QFontMetrics metrics(font);
   const int gap = font.pixelSize() * 3 / 5;
-  const int align = layout_ == Layout::Album ? Qt::AlignLeft : Qt::AlignHCenter;
+  const int align = layout_ != Layout::Lyrics ? Qt::AlignLeft : Qt::AlignHCenter;
   int y = 0;
   for (const auto& line : lines_) {
     const QRect r = metrics.boundingRect(QRect(0, 0, area.width(), 100000), align | Qt::TextWordWrap, line.text);
@@ -759,7 +770,7 @@ void NowPlayingStage::paint_album(QPainter& p, const QRect&) {
 }
 
 void NowPlayingStage::paint_lyrics(QPainter& p, const QRect& area) {
-  const bool left = layout_ == Layout::Album;
+  const bool left = layout_ != Layout::Lyrics;
   const QFont font = lyric_font(this->font(), lyric_pixel_size());
   p.setFont(font);
   const double center_y = area.center().y();
@@ -857,8 +868,8 @@ void NowPlayingStage::paintEvent(QPaintEvent*) {
   p.setRenderHint(QPainter::TextAntialiasing);
   paint_background(p);
   layout_lyrics();
-  if (layout_ == Layout::Album) paint_album(p, album_column());
-  paint_lyrics(p, lyrics_area());
+  if (layout_ != Layout::Lyrics) paint_album(p, album_column());
+  if (layout_ != Layout::Cover || !track_.id) paint_lyrics(p, lyrics_area());  // (the nothing-playing hint)
   paint_spectrum(p, spectrum_area());
 }
 

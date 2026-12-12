@@ -45,7 +45,8 @@ using AudioTap = std::function<int(std::span<float>)>;
 class NowPlayingStage : public QWidget {
   Q_OBJECT
  public:
-  enum class Layout { Lyrics, Album };
+  // Lyrics: lyrics alone. Album: cover beside the lyrics. Cover: cover, title and artist centred, no lyrics.
+  enum class Layout { Lyrics, Album, Cover };
 
   NowPlayingStage(CoverCache& covers, LyricsService& lyrics, QWidget* parent = nullptr);
   void set_track(const Track* track);
@@ -108,7 +109,7 @@ class NowPlayingStage : public QWidget {
 
   CoverCache& covers_;
   LyricsService& lyrics_service_;
-  QPushButton *online_button_, *layout_button_, *controls_button_, *fullscreen_button_;
+  QPushButton *online_button_, *lyrics_button_, *layout_button_, *controls_button_, *fullscreen_button_;
   QLabel *cover_, *title_, *artist_;
   QWidget* controls_;
   QBoxLayout* controls_layout_;

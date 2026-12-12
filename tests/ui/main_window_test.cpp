@@ -6,6 +6,8 @@
 #include <QPushButton>
 #include <QCheckBox>
 #include <QSlider>
+#include <QColorDialog>
+#include <QRadioButton>
 #include <QTimer>
 #include <QTreeWidget>
 #include <functional>
@@ -366,8 +368,33 @@ TEST_CASE("ui: the personalize window applies changes live and remembers them") 
   REQUIRE(blue);
   blue->click();
   CHECK(theme().accent == QColor("#5a9cf0"));
+  QAbstractButton* custom = nullptr;
+  for (auto* b : swatches)
+    if (b->toolTip() == "Custom…") custom = b;
+  REQUIRE(custom);
+  when_shown<QColorDialog>([](QColorDialog* picker) {
+    picker->setCurrentColor(QColor("#123456"));  // previews live
+    CHECK(theme().accent == QColor("#123456"));
+    picker->reject();                            // cancel puts the previous accent back
+  });
+  custom->click();
+  CHECK(theme().accent == QColor("#5a9cf0"));
+  when_shown<QColorDialog>([](QColorDialog* picker) {
+    picker->setCurrentColor(QColor("#c04080"));
+    picker->accept();
+  });
+  custom->click();
+  CHECK(theme().accent == QColor("#c04080"));
+  CHECK(app.settings->value("view/accent").toString() == "#c04080");
+
+  for (auto* b : dialog->findChildren<QRadioButton*>())
+    if (b->text() == "Cover only") b->click();
+  CHECK(app.window->findChild<NowPlayingStage*>()->layout() == NowPlayingStage::Layout::Cover);
+  CHECK(app.settings->value("view/stage_layout").toString() == "cover");
+
   for (auto* b : dialog->findChildren<QPushButton*>())
     if (b->text() == "Reset to Defaults") b->click();
+  CHECK(app.window->findChild<NowPlayingStage*>()->layout() == NowPlayingStage::Layout::Lyrics);
   CHECK(grid->cover_size() == TileGrid::kDefaultCoverSize);
   CHECK(!grid->compact());
   CHECK(theme().accent == Theme::dark().accent);

@@ -623,7 +623,11 @@ void MainWindow::build_menus() {
 Personalization MainWindow::personalization() const {
   Personalization p = prefs_;
   // The stage has its own buttons for these, so it is the source of truth.
-  p.stage_album_layout = now_playing_stage_->layout() == NowPlayingStage::Layout::Album;
+  switch (now_playing_stage_->layout()) {
+    case NowPlayingStage::Layout::Lyrics: p.stage_layout = Personalization::StageLayout::Lyrics; break;
+    case NowPlayingStage::Layout::Album: p.stage_layout = Personalization::StageLayout::CoverAndLyrics; break;
+    case NowPlayingStage::Layout::Cover: p.stage_layout = Personalization::StageLayout::CoverOnly; break;
+  }
   p.stage_controls = now_playing_stage_->controls_enabled();
   return p;
 }
@@ -641,7 +645,9 @@ void MainWindow::apply_personalization(const Personalization& p, bool theme_too)
     grid->set_titles_visible(p.cover_titles);
   }
   nav_->set_library_shortcuts_visible(p.library_shortcuts);
-  now_playing_stage_->set_layout(p.stage_album_layout ? NowPlayingStage::Layout::Album : NowPlayingStage::Layout::Lyrics);
+  now_playing_stage_->set_layout(p.stage_layout == Personalization::StageLayout::CoverAndLyrics ? NowPlayingStage::Layout::Album
+                                 : p.stage_layout == Personalization::StageLayout::CoverOnly    ? NowPlayingStage::Layout::Cover
+                                                                                                : NowPlayingStage::Layout::Lyrics);
   now_playing_stage_->set_controls_enabled(p.stage_controls);
 }
 
@@ -742,7 +748,10 @@ void MainWindow::restore_settings() {
     p.compact_covers = settings_.value("view/compact_covers", false).toBool();
     p.cover_titles = settings_.value("view/cover_titles", true).toBool();
     p.library_shortcuts = settings_.value("view/library_shortcuts", true).toBool();
-    p.stage_album_layout = settings_.value("view/stage_layout").toString() == "album";
+    const QString stage = settings_.value("view/stage_layout").toString();
+    p.stage_layout = stage == "album"   ? Personalization::StageLayout::CoverAndLyrics
+                     : stage == "cover" ? Personalization::StageLayout::CoverOnly
+                                        : Personalization::StageLayout::Lyrics;
     p.stage_controls = settings_.value("view/stage_controls", true).toBool();
     prefs_.theme = p.theme;  // main() already applied the theme and accent
     prefs_.accent = p.accent;
@@ -772,7 +781,9 @@ void MainWindow::save_settings() {
     settings_.setValue("view/compact_covers", p.compact_covers);
     settings_.setValue("view/cover_titles", p.cover_titles);
     settings_.setValue("view/library_shortcuts", p.library_shortcuts);
-    settings_.setValue("view/stage_layout", p.stage_album_layout ? "album" : "lyrics");
+    settings_.setValue("view/stage_layout", p.stage_layout == Personalization::StageLayout::CoverAndLyrics ? "album"
+                                            : p.stage_layout == Personalization::StageLayout::CoverOnly    ? "cover"
+                                                                                                           : "lyrics");
     settings_.setValue("view/stage_controls", p.stage_controls);
   }
   settings_.setValue("view/side_panel", side_action_->isChecked());

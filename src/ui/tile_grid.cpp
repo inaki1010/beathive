@@ -60,8 +60,9 @@ TileDetail::TileDetail(QWidget* parent) : QWidget(parent) {
   title_->setObjectName("np_title");
   meta_ = new QLabel(this);
   meta_->setObjectName("np_album");
-  auto* play = new QPushButton(tr("Play"), this);
-  play->setProperty("accent", true);
+  play_ = new IconButton(Glyph::Play, 38, 18, this);
+  play_->set_look(IconButton::Look::Round);
+  play_->setCursor(Qt::PointingHandCursor);
   play->setCursor(Qt::PointingHandCursor);
   play->setMinimumWidth(90);
 
@@ -94,7 +95,8 @@ TileDetail::TileDetail(QWidget* parent) : QWidget(parent) {
   auto* head = new QHBoxLayout;
   head->setContentsMargins(20, 0, 20, 0);
   head->addLayout(names, 1);
-  head->addWidget(play, 0, Qt::AlignVCenter);
+  head->addWidget(play_, 0, Qt::AlignVCenter);
+  connect(play_, &QAbstractButton::clicked, this, [this] { emit play_requested(album_current_ ? -1 : 0); });
 
   auto* lay = new QVBoxLayout(this);
   lay->setContentsMargins(0, 0, 0, 0);
@@ -105,7 +107,6 @@ TileDetail::TileDetail(QWidget* parent) : QWidget(parent) {
   lay->addWidget(header);
   lay->addWidget(table_, 1);
 
-  connect(play, &QPushButton::clicked, this, [this] { emit play_requested(0); });
   connect(table_, &QTableWidget::cellDoubleClicked, this, [this](int row, int) { emit play_requested(row); });
 }
 
@@ -115,6 +116,7 @@ int TileDetail::height_for(std::size_t tracks) {
 
 void TileDetail::show_detail(const DetailData& info) {
   const auto& tracks = info.tracks;
+  tracks_ = tracks;
   title_->setText(info.title);
   meta_->setText(info.meta);
 
@@ -136,6 +138,13 @@ void TileDetail::show_detail(const DetailData& info) {
   table_->scrollToTop();
 }
 
+void TileDetail::set_playback(TrackId id, playback::PlayState state) {
+  album_current_ = id && std::any_of(tracks_.begin(), tracks_.end(), [id](const Track* t) { return t->id == id; });
+  const bool playing = album_current_ && state == playback::PlayState::Playing;
+  play_->set_glyph(playing ? Glyph::Pause : Glyph::Play);
+  play_->setToolTip(playing ? tr("Pause album") : album_current_ ? tr("Resume album") : tr("Play album"));
+}
+
 // ---------------------------------------------------------------------- TileGrid
 
 TileGrid::TileGrid(CoverCache& covers, DetailOf detail_of, QWidget* parent)
@@ -151,8 +160,14 @@ TileGrid::TileGrid(CoverCache& covers, DetailOf detail_of, QWidget* parent)
   detail_ = new TileDetail(viewport());
   detail_->hide();
   connect(detail_, &TileDetail::play_requested, this, [this](int row) {
-    if (expanded_ >= 0) emit play_requested(expanded_, row);
+    if (expanded_ >= 0) emit play_requested(expanded_, row, detail_->album_current());
   });
+}
+
+void TileGrid::set_playback(TrackId id, playback::PlayState state) {
+  playing_track_ = id;
+  playback_state_ = state;
+  detail_->set_playback(id, state);
 }
 
 int TileGrid::columns() const { return std::max(1, (viewport()->width() - 2 * kMargin) / kCellW); }
@@ -224,6 +239,7 @@ void TileGrid::set_expanded(int index) {
   }
   const DetailData info = detail_of_(index);
   detail_->show_detail(info);
+  detail_->set_playback(playing_track_, playback_state_);
   detail_->setFixedHeight(TileDetail::height_for(info.tracks.size()));
   expanded_ = index;
   detail_->show();

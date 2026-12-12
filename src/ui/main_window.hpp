@@ -1,6 +1,7 @@
 #pragma once
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QMainWindow>
 #include <QProgressBar>
 #include <QPushButton>
@@ -93,6 +94,7 @@ class MainWindow : public QMainWindow {
 
   NavTree* nav_;
   FilterBrowser* filter_;
+  QListWidget* genres_view_;
   QLineEdit* search_;
   QTableView* table_;
   TileGrid* albums_grid_;
@@ -100,12 +102,13 @@ class MainWindow : public QMainWindow {
   std::vector<AlbumSummary> albums_;
   QStackedWidget* views_;
   ViewSelector* view_selector_;
-  QAction *tracks_view_action_, *album_tracks_view_action_, *covers_view_action_;
+  QAction *tracks_view_action_, *album_tracks_view_action_, *covers_view_action_, *genres_view_action_;
   QTableView* queue_view_;
   NowPlayingPanel* now_playing_;
   TransportBar* transport_;
   QWidget* empty_state_;
   QLabel *empty_title_, *empty_hint_, *queue_count_;
+  std::optional<std::string> selected_genre_;
   QPushButton* empty_add_;
   IconButton* filter_button_;
   QAction *search_action_, *clear_action_;

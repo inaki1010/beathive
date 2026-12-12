@@ -1,5 +1,7 @@
 #pragma once
 #include <QTreeWidget>
+#include <QIcon>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -19,7 +21,7 @@ class NavTree : public QTreeWidget {
   NavSource current_source() const;
   void select(NavSource s);
   // Replaces the artist list, keeping the selected artist if it is still there.
-  void set_artists(const std::vector<ArtistSummary>& artists);
+  void set_artists(const std::vector<ArtistSummary>& artists, const std::map<std::string, QIcon>& icons = {});
  signals:
   void selectionChanged();
 

@@ -5,9 +5,12 @@
 
 #include "core/model/track.hpp"
 #include "ui/cover_cache.hpp"
+#include "ui/glyphs.hpp"
+#include "core/playback/engine.hpp"
 
 class QLabel;
 class QPushButton;
+class IconButton;
 class QTableWidget;
 
 namespace bh::ui {
@@ -37,6 +40,8 @@ class TileDetail : public QWidget {
  public:
   explicit TileDetail(QWidget* parent = nullptr);
   void show_detail(const DetailData& data);
+  void set_playback(TrackId id, playback::PlayState state);
+  bool album_current() const { return album_current_; }
   static int height_for(std::size_t tracks);
 
  signals:
@@ -44,6 +49,9 @@ class TileDetail : public QWidget {
 
  private:
   QLabel *title_, *meta_;
+  IconButton* play_;
+  std::vector<const Track*> tracks_;
+  bool album_current_ = false;
   QTableWidget* table_;
 };
 
@@ -56,12 +64,13 @@ class TileGrid : public QAbstractScrollArea {
   TileGrid(CoverCache& covers, DetailOf detail_of, QWidget* parent = nullptr);
 
   void set_items(std::vector<TileItem> items);
+  void set_playback(TrackId id, playback::PlayState state);
   int count() const { return static_cast<int>(items_.size()); }
   int expanded() const { return expanded_; }
   void set_expanded(int index);  // -1 closes
 
  signals:
-  void play_requested(int index, int start_row);
+  void play_requested(int index, int start_row, bool album_current);
   void context_requested(int index, const QPoint& global_pos);
 
  protected:
@@ -92,6 +101,8 @@ class TileGrid : public QAbstractScrollArea {
   DetailOf detail_of_;
   TileDetail* detail_;
   std::vector<TileItem> items_;
+  TrackId playing_track_;
+  playback::PlayState playback_state_ = playback::PlayState::Stopped;
   int expanded_ = -1;
   int current_ = -1;
   int hover_ = -1;

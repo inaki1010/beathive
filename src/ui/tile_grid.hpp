@@ -46,6 +46,9 @@ class TileDetail : public QWidget {
   bool album_current() const { return album_current_; }
   static int height_for(std::size_t tracks);
 
+ protected:
+  bool eventFilter(QObject* watched, QEvent* e) override;
+
  signals:
   void play_requested(int start_row);
   void rating_requested(TrackId track, int stars);

@@ -4,6 +4,7 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QKeyEvent>
+#include <QMouseEvent>
 #include <QLabel>
 #include <QPainter>
 #include <cmath>
@@ -118,7 +119,22 @@ TileDetail::TileDetail(QWidget* parent) : QWidget(parent) {
   lay->addWidget(header);
   lay->addWidget(table_, 1);
 
-  connect(table_, &QTableWidget::cellDoubleClicked, this, [this](int row, int) { emit play_requested(row); });
+  // Double-clicks are read straight off the viewport rather than through cellDoubleClicked, which
+  // Qt drops whenever the press and the double-click don't land on the very same (still valid)
+  // index; a click in the stars column is a rating, not "play".
+  table_->viewport()->installEventFilter(this);
+}
+
+bool TileDetail::eventFilter(QObject* watched, QEvent* e) {
+  if (watched == table_->viewport() && e->type() == QEvent::MouseButtonDblClick) {
+    auto* me = static_cast<QMouseEvent*>(e);
+    const QModelIndex index = table_->indexAt(me->position().toPoint());
+    if (me->button() == Qt::LeftButton && index.isValid() && index.column() != 2) {
+      emit play_requested(index.row());
+      return true;
+    }
+  }
+  return QWidget::eventFilter(watched, e);
 }
 
 int TileDetail::height_for(std::size_t tracks) {

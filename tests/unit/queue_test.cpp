@@ -1,4 +1,5 @@
 #include <catch2/catch_test_macros.hpp>
+#include <algorithm>
 #include <set>
 
 #include "core/model/queue.hpp"
@@ -126,4 +127,34 @@ TEST_CASE("queue edits change what peek_next promises") {
   q.set_shuffle(false);
   CHECK(q.peek_next()->track == TrackId{2});
   (void)p1;
+}
+
+TEST_CASE("shuffle reorders the list so it shows what plays next, and off restores it") {
+  PlayQueue q(7);
+  q.replace(ids(10), 4);  // playing track 5
+  q.set_shuffle(true);
+  REQUIRE(q.current()->track == TrackId{5});
+  CHECK(q.current_index() == 0u);  // the current track moves to the top
+  std::vector<std::int64_t> order;
+  for (const auto& e : q.entries()) order.push_back(e.track.value);
+  std::vector<std::int64_t> sorted = order;
+  std::sort(sorted.begin(), sorted.end());
+  CHECK(sorted == std::vector<std::int64_t>{1, 2, 3, 4, 5, 6, 7, 8, 9, 10});  // nothing lost
+  for (std::size_t i = 1; i < order.size(); ++i)  // the list is the play order
+    CHECK(q.next(true)->track.value == order[i]);
+  CHECK_FALSE(q.next(true));
+
+  q.replace(ids(6), 2);
+  q.set_shuffle(true);
+  q.next(true);
+  const auto playing = q.current()->track;
+  q.play_next({TrackId{99}});
+  q.set_shuffle(false);
+  std::vector<std::int64_t> back;
+  for (const auto& e : q.entries()) back.push_back(e.track.value);
+  CHECK(q.current()->track == playing);  // still on the same song
+  // Original order, with the song queued "next" right after the current one.
+  std::vector<std::int64_t> expect{1, 2, 3, 4, 5, 6};
+  expect.insert(std::find(expect.begin(), expect.end(), playing.value) + 1, 99);
+  CHECK(back == expect);
 }

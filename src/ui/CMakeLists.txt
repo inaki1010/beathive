@@ -48,6 +48,9 @@ target_link_libraries(bh_ui PUBLIC bh::playback Qt6::Widgets Qt6::Network PRIVAT
 
 # Manrope (SIL Open Font License, see fonts/Manrope-OFL.txt) for the now playing lyrics.
 qt_add_resources(bh_ui bh_ui_fonts PREFIX "/fonts" BASE fonts FILES fonts/Manrope.ttf)
+# The Last.fm wordmark (from Wikimedia Commons, File:Lastfm logo.svg), pre-rendered so Qt SVG
+# isn't needed. Last.fm's trademark; shown only to identify the Last.fm connection.
+qt_add_resources(bh_ui bh_ui_images PREFIX "/images" BASE images FILES images/lastfm-logo.png)
 
 # BeatHive's Last.fm API account. Desktop clients have to ship the key and shared secret, so they
 # are baked in at build time and kept out of the repository: pass -DBH_LASTFM_API_KEY=... or set

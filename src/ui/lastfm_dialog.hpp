@@ -2,6 +2,7 @@
 #include <QDialog>
 
 class QCheckBox;
+class QSpinBox;
 class QLabel;
 class QPushButton;
 class QStackedWidget;
@@ -27,7 +28,9 @@ class LastFmDialog : public QDialog {
   QWidget *connect_page_, *waiting_page_, *connected_page_, *unavailable_page_;
   QLabel *avatar_, *account_, *error_, *waiting_link_;
   QPushButton* profile_;
-  QCheckBox* scrobble_;
+  QCheckBox *scrobble_, *hearts_, *by_percent_, *by_time_;
+  QSpinBox *percent_, *minutes_;
+  QWidget* rule_box_;
 };
 
 }  // namespace bh::ui

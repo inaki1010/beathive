@@ -2,6 +2,8 @@
 
 #include <QCheckBox>
 #include <QDesktopServices>
+#include <QGridLayout>
+#include <QSpinBox>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPainter>
@@ -71,18 +73,17 @@ LastFmDialog::LastFmDialog(LastFmScrobbler& lastfm, QWidget* parent) : QDialog(p
   layout->setContentsMargins(24, 22, 24, 18);
   layout->setSpacing(16);
 
-  // Heading: badge, name, one line on what it does.
+  // Heading: the Last.fm wordmark.
   auto* logo = new QLabel(this);
-  logo->setPixmap(badge(48, kLastFmRed, {}, Glyph::Note, dpr));
-  auto* heading = new QVBoxLayout;
-  heading->setSpacing(2);
-  heading->addWidget(text(tr("Last.fm"), this, "genre_title", false));
-  heading->addWidget(text(tr("Keep a record of what you listen to, and share the songs you heart."), this, "np_album"));
-  auto* top = new QHBoxLayout;
-  top->setSpacing(14);
-  top->addWidget(logo, 0, Qt::AlignTop);
-  top->addLayout(heading, 1);
-  layout->addLayout(top);
+  {
+    QPixmap pm(QStringLiteral(":/images/lastfm-logo.png"));
+    const int h = 34;
+    pm = pm.scaledToHeight(static_cast<int>(h * dpr), Qt::SmoothTransformation);
+    pm.setDevicePixelRatio(dpr);
+    logo->setPixmap(pm);
+    logo->setAccessibleName(tr("Last.fm"));
+  }
+  layout->addWidget(logo, 0, Qt::AlignLeft);
 
   pages_ = new QStackedWidget(this);
   layout->addWidget(pages_);
@@ -95,9 +96,7 @@ LastFmDialog::LastFmDialog(LastFmScrobbler& lastfm, QWidget* parent) : QDialog(p
   connect_button->setMinimumHeight(38);
   connect_button->setCursor(Qt::PointingHandCursor);
   l->addWidget(connect_button);
-  l->addWidget(text(tr("Your browser opens last.fm. Sign in there and click <b>Yes, allow access</b>; this window "
-                       "updates by itself. BeatHive never sees your password."),
-                    connect_page_, "np_album"));
+  l->addWidget(text(tr("Approve BeatHive on last.fm in your browser; this window updates by itself."), connect_page_, "np_album"));
   error_ = text({}, connect_page_);
   error_->setStyleSheet(QStringLiteral("color: %1;").arg(TrackDelegate::heart_color().name()));
   error_->hide();
@@ -140,9 +139,33 @@ LastFmDialog::LastFmDialog(LastFmScrobbler& lastfm, QWidget* parent) : QDialog(p
   l->addWidget(card);
   scrobble_ = new QCheckBox(tr("Scrobble the songs I play"), connected_page_);
   l->addWidget(scrobble_);
-  l->addWidget(text(tr("A song is scrobbled once half of it, or four minutes, has played. Hearts you give songs "
-                       "are sent to Last.fm as loved tracks."),
-                    connected_page_, "np_album"));
+
+  // When a song counts: a percentage and/or a time, the earliest winning.
+  rule_box_ = new QWidget(connected_page_);
+  auto* rule = new QGridLayout(rule_box_);
+  rule->setContentsMargins(26, 0, 0, 0);
+  rule->setHorizontalSpacing(8);
+  rule->setVerticalSpacing(6);
+  by_percent_ = new QCheckBox(tr("After"), rule_box_);
+  percent_ = new QSpinBox(rule_box_);
+  percent_->setRange(LastFmScrobbler::kMinPercent, LastFmScrobbler::kMaxPercent);
+  percent_->setSingleStep(5);
+  percent_->setSuffix(tr(" %"));
+  by_time_ = new QCheckBox(tr("or after"), rule_box_);
+  minutes_ = new QSpinBox(rule_box_);
+  minutes_->setRange(LastFmScrobbler::kMinMinutes, LastFmScrobbler::kMaxMinutes);
+  minutes_->setSuffix(tr(" min"));
+  rule->addWidget(by_percent_, 0, 0);
+  rule->addWidget(percent_, 0, 1);
+  rule->addWidget(text(tr("of the song"), rule_box_, nullptr, false), 0, 2);
+  rule->addWidget(by_time_, 1, 0);
+  rule->addWidget(minutes_, 1, 1);
+  rule->addWidget(text(tr("of listening"), rule_box_, nullptr, false), 1, 2);
+  rule->setColumnStretch(3, 1);
+  l->addWidget(rule_box_);
+
+  hearts_ = new QCheckBox(tr("Send hearts to Last.fm as loved tracks"), connected_page_);
+  l->addWidget(hearts_);
 
   // This build has no API key.
   unavailable_page_ = page(pages_, &l);
@@ -168,8 +191,25 @@ LastFmDialog::LastFmDialog(LastFmScrobbler& lastfm, QWidget* parent) : QDialog(p
   });
   connect(scrobble_, &QCheckBox::toggled, this, [this](bool on) {
     lastfm_.set_enabled(on);
+    rule_box_->setEnabled(on);
     emit scrobblingToggled(on);
   });
+  connect(hearts_, &QCheckBox::toggled, this, [this](bool on) { lastfm_.set_sync_hearts(on); });
+  auto save_rule = [this] {
+    LastFmScrobbler::ScrobbleRule r{by_percent_->isChecked(), percent_->value(), by_time_->isChecked(), minutes_->value()};
+    if (!r.by_percent && !r.by_time) {  // keep at least one: untick the last and the other comes back
+      r.by_percent = true;
+      const QSignalBlocker block(by_percent_);
+      by_percent_->setChecked(true);
+    }
+    percent_->setEnabled(r.by_percent);
+    minutes_->setEnabled(r.by_time);
+    lastfm_.set_rule(r);
+  };
+  connect(by_percent_, &QCheckBox::toggled, this, save_rule);
+  connect(by_time_, &QCheckBox::toggled, this, save_rule);
+  connect(percent_, &QSpinBox::valueChanged, this, save_rule);
+  connect(minutes_, &QSpinBox::valueChanged, this, save_rule);
   connect(&lastfm_, &LastFmScrobbler::state_changed, this, &LastFmDialog::refresh);
   connect(&lastfm_, &LastFmScrobbler::authorization_url_ready, this, [this](const QUrl& url) {
     waiting_link_->setText(tr("Nothing opened? <a href=\"%1\">Open the Last.fm page</a>").arg(url.toString(QUrl::FullyEncoded)));
@@ -189,8 +229,19 @@ void LastFmDialog::refresh() {
     const QString name = lastfm_.username();
     avatar_->setPixmap(badge(40, kLastFmRed, name.isEmpty() ? QStringLiteral("?") : name, Glyph::Note, devicePixelRatioF()));
     account_->setText(QStringLiteral("<b>%1</b>").arg(name.toHtmlEscaped()));
-    const QSignalBlocker block(scrobble_);
-    scrobble_->setChecked(lastfm_.enabled());
+    {
+      const QSignalBlocker b1(scrobble_), b2(hearts_), b3(by_percent_), b4(by_time_), b5(percent_), b6(minutes_);
+      scrobble_->setChecked(lastfm_.enabled());
+      hearts_->setChecked(lastfm_.sync_hearts());
+      const auto r = lastfm_.rule();
+      by_percent_->setChecked(r.by_percent || !r.by_time);
+      percent_->setValue(r.percent);
+      by_time_->setChecked(r.by_time);
+      minutes_->setValue(r.minutes);
+      percent_->setEnabled(r.by_percent || !r.by_time);
+      minutes_->setEnabled(r.by_time);
+      rule_box_->setEnabled(lastfm_.enabled());
+    }
     pages_->setCurrentWidget(connected_page_);
   } else if (lastfm_.connecting()) {
     if (pages_->currentWidget() != waiting_page_) waiting_link_->setText(tr("Opening last.fm in your browser…"));

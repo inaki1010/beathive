@@ -307,6 +307,12 @@ void MainWindow::build_ui() {
   queue_view_->setColumnHidden(QueueModel::Artist, true);  // shown under the title instead
   queue_view_->setFrameShape(QFrame::NoFrame);
   queue_view_->setContextMenuPolicy(Qt::CustomContextMenu);
+  queue_view_->setDragEnabled(true);
+  queue_view_->setDragDropMode(QAbstractItemView::InternalMove);
+  queue_view_->setDragDropOverwriteMode(false);
+  queue_view_->setDropIndicatorShown(true);
+  queue_view_->setDefaultDropAction(Qt::MoveAction);
+  connect(&queue_model_, &QueueModel::move_requested, this, &MainWindow::move_queue_rows);
 
   auto* queue_head = new QWidget(this);
   queue_head->setObjectName("queue_head");
@@ -581,11 +587,28 @@ void MainWindow::build_ui() {
             for (auto id : ids) app_.controller.remove(id);
           });
   connect(queue_view_, &QTableView::customContextMenuRequested, this, [this](const QPoint& pos) {
+    const auto clicked = queue_view_->indexAt(pos);
+    if (clicked.isValid() && !queue_view_->selectionModel()->isRowSelected(clicked.row())) queue_view_->selectRow(clicked.row());
     QMenu menu(this);
+    auto* play_now = menu.addAction(tr("Play"));
+    auto* next = menu.addAction(tr("Queue Next"));
+    menu.addSeparator();
     auto* remove = menu.addAction(tr("Remove from Queue"));
     auto* clear = menu.addAction(tr("Clear Queue"));
+    const bool any = clicked.isValid();
+    play_now->setEnabled(any);
+    next->setEnabled(any);
+    remove->setEnabled(any);
     auto* picked = menu.exec(queue_view_->viewport()->mapToGlobal(pos));
-    if (picked == remove) {
+    if (picked == play_now) {
+      app_.controller.play_entry(queue_model_.entry_id_at(clicked.row()));
+    } else if (picked == next) {
+      // Move the picked songs to right after the one playing, keeping their order.
+      std::vector<int> rows;
+      for (auto& i : queue_view_->selectionModel()->selectedRows()) rows.push_back(i.row());
+      std::sort(rows.begin(), rows.end());
+      move_queue_rows(rows, -1);
+    } else if (picked == remove) {
       std::vector<std::uint64_t> ids;
       for (auto& i : queue_view_->selectionModel()->selectedRows()) ids.push_back(queue_model_.entry_id_at(i.row()));
       for (auto id : ids) app_.controller.remove(id);
@@ -794,6 +817,35 @@ void MainWindow::lastfm_settings_dialog() {
   // Closing the dialog mid-approval is fine: polling continues and the status bar reports the result.
 }
 
+// Moves queue rows (ascending) to just before row `before`; -1 = right after the song playing.
+void MainWindow::move_queue_rows(const std::vector<int>& rows, int before) {
+  if (rows.empty()) return;
+  auto snap = app_.controller.snapshot();
+  std::vector<std::uint64_t> ids;
+  for (int r : rows)
+    if (r >= 0 && static_cast<std::size_t>(r) < snap.entries.size()) ids.push_back(snap.entries[static_cast<std::size_t>(r)].entry_id);
+  for (std::size_t k = 0; k < ids.size(); ++k) {
+    snap = app_.controller.snapshot();
+    auto index_of = [&](std::uint64_t id) {
+      for (std::size_t i = 0; i < snap.entries.size(); ++i)
+        if (snap.entries[i].entry_id == id) return static_cast<int>(i);
+      return -1;
+    };
+    const int from = index_of(ids[k]);
+    int to;
+    if (before < 0) {
+      const int cur = snap.now_playing ? index_of(*snap.now_playing) : -1;
+      to = (k == 0 ? cur : index_of(ids[k - 1])) + 1;
+    } else {
+      to = k == 0 ? before : index_of(ids[k - 1]) + 1;
+    }
+    if (from < 0) continue;
+    if (from < to) --to;  // removing `from` shifts everything after it up
+    to = std::clamp(to, 0, static_cast<int>(snap.entries.size()) - 1);
+    if (from != to) app_.controller.move(static_cast<std::size_t>(from), static_cast<std::size_t>(to));
+  }
+}
+
 void MainWindow::install_update() {
   update_button_->setEnabled(false);
   update_button_->setText(tr("Installing…"));
@@ -957,6 +1009,9 @@ void MainWindow::show_playlist_menu(std::optional<PlaylistId> id, const QPoint& 
     auto tracks = [this, id] { return playlist_track_ids(*id); };
     connect(menu.addAction(tr("Play")), &QAction::triggered, this, [this, id] { play_playlist(*id, false); });
     connect(menu.addAction(tr("Shuffle")), &QAction::triggered, this, [this, id] { play_playlist(*id, true); });
+    connect(menu.addAction(tr("Queue Next")), &QAction::triggered, this, [this, tracks] {
+      app_.controller.play_next(tracks());
+    });
     connect(menu.addAction(tr("Add to Queue")), &QAction::triggered, this, [this, tracks] {
       app_.controller.enqueue(tracks());
     });
@@ -1416,7 +1471,7 @@ void MainWindow::show_genre_menu(const std::string& genre, const QPoint& global)
   menu.addSeparator();
   auto* play = menu.addAction(tr("Play Genre"));
   auto* shuffle = menu.addAction(tr("Shuffle Genre"));
-  auto* next = menu.addAction(tr("Play Next"));
+  auto* next = menu.addAction(tr("Queue Next"));
   auto* queue = menu.addAction(tr("Add to Queue"));
   auto* picked = menu.exec(global);
   if (picked == open) {
@@ -1477,7 +1532,7 @@ void MainWindow::show_tile_menu(const std::vector<TrackId>& ids, int row, const 
   const std::vector<TrackId> picked_ids = one ? std::vector<TrackId>{ids[static_cast<std::size_t>(row)]} : ids;
   QMenu menu(this);
   auto* play = menu.addAction(play_label);
-  auto* next = menu.addAction(tr("Play Next"));
+  auto* next = menu.addAction(tr("Queue Next"));
   auto* queue = menu.addAction(tr("Add to Queue"));
   add_playlist_menu(menu, picked_ids);
   menu.addSeparator();
@@ -1662,7 +1717,7 @@ void MainWindow::show_track_menu(const QPoint& pos) {
 
   QMenu menu(this);
   auto* play = menu.addAction(tr("Play"));
-  auto* next = menu.addAction(tr("Play Next"));
+  auto* next = menu.addAction(tr("Queue Next"));
   auto* queue = menu.addAction(tr("Add to Queue"));
   add_playlist_menu(menu, ids);
   const bool all_loved = std::all_of(ids.begin(), ids.end(), [this](TrackId id) {
@@ -2004,7 +2059,7 @@ void MainWindow::sync_playback() {
   queue_model_.set_snapshot(snap);
   if (snap.now_playing)
     if (int row = queue_model_.row_of_entry(*snap.now_playing); row >= 0)
-      queue_view_->scrollTo(queue_model_.index(row, 0), QAbstractItemView::PositionAtCenter);
+      queue_view_->scrollTo(queue_model_.index(row, 0), QAbstractItemView::PositionAtTop);  // what's next, below
 
   auto now = app_.controller.now_playing();
   shown_track_ = now ? now->track : TrackId{};
@@ -2070,15 +2125,20 @@ void MainWindow::on_tick() {
       pos->position >= std::min<std::chrono::milliseconds>(pos->duration / 2, 240s)) {
     counted_tag_ = pos->item.tag;
     (void)db::TrackRepo(app_.db).record_play(pos->item.id, now_ts());  // best effort
-    if (const Track* track = cache_.get(pos->item.id)) {
-      const auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(pos->position).count();
-      const auto timestamp = std::chrono::duration_cast<std::chrono::seconds>(
-          std::chrono::system_clock::now().time_since_epoch()).count() - elapsed;
-      lastfm_.scrobble(*track, timestamp);
-    }
     cache_.invalidate(pos->item.id);
     model_.refresh_track(pos->item.id);
   }
+  // Scrobble at the point chosen in the Last.fm window.
+  if (pos->item.tag != scrobbled_tag_)
+    if (const auto at = lastfm_.scrobble_point(pos->duration); at && pos->position >= *at) {
+      scrobbled_tag_ = pos->item.tag;
+      if (const Track* track = cache_.get(pos->item.id)) {
+        const auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(pos->position).count();
+        const auto timestamp = std::chrono::duration_cast<std::chrono::seconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count() - elapsed;
+        lastfm_.scrobble(*track, timestamp);
+      }
+    }
 }
 
 // ------------------------------------------------------------------- library

@@ -14,6 +14,10 @@ enum class RepeatMode { Off, All, One };
 // The "Now Playing" list. Holds track ids only; metadata comes from the library.
 // Entries get a unique entry_id so the same track can appear twice and the
 // UI can address one occurrence.
+//
+// Shuffle really reorders the list: the current entry moves to the top and everything else is
+// shuffled after it, so the list always shows what plays next. Turning shuffle off puts the
+// original order back (keeping the current entry current).
 struct QueueEntry {
   std::uint64_t entry_id;
   TrackId track;
@@ -29,7 +33,7 @@ class PlayQueue {
 
   RepeatMode repeat() const { return repeat_; }
   bool shuffle() const { return shuffle_; }
-  void set_repeat(RepeatMode m) { repeat_ = m; peeked_.reset(); }
+  void set_repeat(RepeatMode m) { repeat_ = m; }
   void set_shuffle(bool on);
 
   void clear();
@@ -48,13 +52,12 @@ class PlayQueue {
   std::optional<QueueEntry> next(bool auto_advance);
   std::optional<QueueEntry> previous();
 
-  // The entry next(true) would return, without moving. Stable until the queue changes
-  // (so a shuffled "up next" stays what it was announced as).
-  std::optional<QueueEntry> peek_next();
+  // The entry next(true) would return, without moving.
+  std::optional<QueueEntry> peek_next() const;
 
  private:
-  void rebuild_shuffle_bag();
-  std::optional<std::uint64_t> pick_shuffled(bool auto_advance);
+  void shuffle_after_current();  // current to the top, the rest in random order
+  void point_at(std::optional<std::uint64_t> entry_id);
   QueueEntry make(TrackId t) { return {next_entry_id_++, t}; }
 
   std::vector<QueueEntry> entries_;
@@ -62,9 +65,8 @@ class PlayQueue {
   RepeatMode repeat_ = RepeatMode::Off;
   bool shuffle_ = false;
   std::uint64_t next_entry_id_ = 1;
-  std::vector<std::uint64_t> shuffle_bag_;  // entry ids not yet played this round
-  std::vector<std::uint64_t> history_;      // entry ids played, for previous()
-  std::optional<std::uint64_t> peeked_;     // shuffled choice promised by peek_next()
+  std::vector<std::uint64_t> unshuffled_;  // while shuffled: the order to go back to
+  std::vector<std::uint64_t> history_;     // entry ids played, for previous()
   std::mt19937 rng_;
 };
 

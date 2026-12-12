@@ -1,3 +1,4 @@
+#include <QTemporaryDir>
 #include <QImage>
 #include <QPainter>
 #include <QSignalSpy>
@@ -127,4 +128,23 @@ TEST_CASE("updater compares release versions") {
   CHECK_FALSE(Updater::newer("v0.1.25", "0.1.26"));
   CHECK_FALSE(Updater::newer("v0.1.27", ""));  // development builds never update
   CHECK_FALSE(Updater::newer("garbage", "0.1.26"));
+}
+
+#include "ui/lastfm_scrobbler.hpp"
+TEST_CASE("the scrobble point follows the chosen percentage and/or time") {
+  using namespace std::chrono;
+  QTemporaryDir dir;
+  QSettings s(dir.filePath("s.ini"), QSettings::IniFormat);
+  bh::ui::LastFmScrobbler lfm(s);
+  CHECK(lfm.scrobble_point(minutes(3)) == milliseconds(90s));      // default: half...
+  CHECK(lfm.scrobble_point(minutes(20)) == milliseconds(minutes(4)));  // ...or 4 minutes, whichever first
+  CHECK_FALSE(lfm.scrobble_point(seconds(25)));                      // too short for Last.fm
+  lfm.set_rule({true, 80, false, 4});
+  CHECK(lfm.scrobble_point(minutes(10)) == milliseconds(minutes(8)));
+  lfm.set_rule({false, 50, true, 6});
+  CHECK(lfm.scrobble_point(minutes(10)) == milliseconds(minutes(6)));
+  CHECK_FALSE(lfm.scrobble_point(minutes(5)));                       // never reaches 6 minutes
+  lfm.set_rule({true, 10, true, 1});                                 // below Last.fm's minimums
+  CHECK(lfm.rule().percent == 50);
+  CHECK(lfm.rule().minutes == 4);
 }

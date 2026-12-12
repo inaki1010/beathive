@@ -1,6 +1,7 @@
 #include "ui/queue_model.hpp"
 
 #include <QFont>
+#include <algorithm>
 
 #include "core/util/text.hpp"
 #include "ui/item_roles.hpp"
@@ -69,6 +70,39 @@ QVariant QueueModel::data(const QModelIndex& idx, int role) const {
     case Time: return qs(text::format_duration(t->audio.duration));
   }
   return {};
+}
+
+namespace {
+constexpr auto kQueueRows = "application/x-beathive-queue-rows";
+}
+
+Qt::ItemFlags QueueModel::flags(const QModelIndex& index) const {
+  auto f = QAbstractTableModel::flags(index);
+  return index.isValid() ? f | Qt::ItemIsDragEnabled : f | Qt::ItemIsDropEnabled;
+}
+
+QStringList QueueModel::mimeTypes() const { return {QString::fromLatin1(kQueueRows)}; }
+
+QMimeData* QueueModel::mimeData(const QModelIndexList& indexes) const {
+  QStringList rows;
+  std::vector<int> seen;
+  for (const auto& i : indexes)
+    if (std::find(seen.begin(), seen.end(), i.row()) == seen.end()) seen.push_back(i.row());
+  std::sort(seen.begin(), seen.end());
+  for (int r : seen) rows << QString::number(r);
+  auto* data = new QMimeData;
+  data->setData(QString::fromLatin1(kQueueRows), rows.join(',').toLatin1());
+  return data;
+}
+
+bool QueueModel::dropMimeData(const QMimeData* data, Qt::DropAction, int row, int, const QModelIndex& parent) {
+  if (!data->hasFormat(QString::fromLatin1(kQueueRows))) return false;
+  std::vector<int> rows;
+  for (const auto& part : QString::fromLatin1(data->data(QString::fromLatin1(kQueueRows))).split(',', Qt::SkipEmptyParts))
+    rows.push_back(part.toInt());
+  const int before = row >= 0 ? row : parent.isValid() ? parent.row() : rowCount();
+  emit move_requested(rows, before);
+  return false;  // the queue is redrawn from the controller; nothing for the view to remove
 }
 
 }  // namespace bh::ui

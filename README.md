@@ -33,7 +33,8 @@ An artist sidebar (F8) and filter browser (F7) narrow any view. Ctrl+F searches 
 
 ### Playback
 - Gapless, FFmpeg decoding, miniaudio output.
-- Queue with shuffle, repeat and Play Next.
+- Queue: right-click songs, albums, genres or playlists ▸ **Queue Next** or **Add to Queue**. Drag songs in the Up Next panel to reorder them; right-click there to play one, move it next, or remove it.
+- Shuffle reorders the queue itself, so Up Next always shows what really plays next. Turning it off restores the original order.
 - 10-band equalizer (**Playback ▸ Equalizer…**, Ctrl+E): drag points on a curve drawn over the live spectrum of what's playing. Presets and pre-amp; changes are heard immediately.
 - Optional ReplayGain (**Playback ▸ ReplayGain**): Off, Track or Album, using the files' ReplayGain tags, with clipping prevention. Off by default.
 - Linux media keys and desktop controls via MPRIS.
@@ -98,9 +99,9 @@ To build with Last.fm support, pass your own API account when configuring: `-DBH
 
 ## Last.fm scrobbling
 
-Open **Tools ▸ Last.fm…**, click **Connect Last.fm account** and approve BeatHive in your browser. The window updates as soon as you approve, and scrobbling turns on. You can turn it off or disconnect there at any time. Hearting a song (in a track list, or the heart beside the title in the player bar) loves it on Last.fm.
+Open **Tools ▸ Last.fm…**, click **Connect Last.fm account** and approve BeatHive in your browser. The window updates as soon as you approve, and scrobbling turns on.
 
-A track is scrobbled after half its length or four minutes, whichever comes first. Tracks under 30 seconds are skipped.
+In the same window you can choose when a song is scrobbled (after a percentage of it, after some minutes of listening, or whichever comes first; never earlier than Last.fm allows), and whether hearts are sent to Last.fm as loved tracks. Tracks under 30 seconds are never scrobbled.
 
 ## Keyboard shortcuts
 

@@ -101,7 +101,8 @@ class MainWindow : public QMainWindow {
   void lastfm_settings_dialog();
   void set_loved(const std::vector<TrackId>& ids, bool loved);
   void set_rating(TrackId id, int stars);
-  void install_update();  // saves, and mirrors to Last.fm
+  void install_update();
+  void move_queue_rows(const std::vector<int>& rows, int before);  // saves, and mirrors to Last.fm
   // Playlists.
   void reload_playlists();
   void reload_playlist_tiles();
@@ -185,6 +186,7 @@ class MainWindow : public QMainWindow {
   bool user_sorted_ = false;
   bool artists_stale_ = true;  // the sidebar artist list needs rebuilding (search or library changed)
   std::uint64_t counted_tag_ = 0;
+  std::uint64_t scrobbled_tag_ = 0;
   TrackId shown_track_;
   TrackId stage_track_;
   TrackId lastfm_announced_track_;

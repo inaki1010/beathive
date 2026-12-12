@@ -56,6 +56,37 @@ QString LastFmScrobbler::username() const { return settings_.value("lastfm/usern
 bool LastFmScrobbler::connected() const { return !settings_.value("lastfm/session_key").toString().isEmpty(); }
 bool LastFmScrobbler::enabled() const { return settings_.value("lastfm/enabled", false).toBool(); }
 void LastFmScrobbler::set_enabled(bool on) { settings_.setValue("lastfm/enabled", on); settings_.sync(); }
+bool LastFmScrobbler::sync_hearts() const { return settings_.value("lastfm/sync_hearts", true).toBool(); }
+void LastFmScrobbler::set_sync_hearts(bool on) { settings_.setValue("lastfm/sync_hearts", on); }
+
+LastFmScrobbler::ScrobbleRule LastFmScrobbler::rule() const {
+  ScrobbleRule r;
+  r.by_percent = settings_.value("lastfm/scrobble_by_percent", true).toBool();
+  r.percent = std::clamp(settings_.value("lastfm/scrobble_percent", 50).toInt(), kMinPercent, kMaxPercent);
+  r.by_time = settings_.value("lastfm/scrobble_by_time", true).toBool();
+  r.minutes = std::clamp(settings_.value("lastfm/scrobble_minutes", 4).toInt(), kMinMinutes, kMaxMinutes);
+  return r;
+}
+
+void LastFmScrobbler::set_rule(ScrobbleRule r) {
+  settings_.setValue("lastfm/scrobble_by_percent", r.by_percent);
+  settings_.setValue("lastfm/scrobble_percent", std::clamp(r.percent, kMinPercent, kMaxPercent));
+  settings_.setValue("lastfm/scrobble_by_time", r.by_time);
+  settings_.setValue("lastfm/scrobble_minutes", std::clamp(r.minutes, kMinMinutes, kMaxMinutes));
+}
+
+std::optional<std::chrono::milliseconds> LastFmScrobbler::scrobble_point(std::chrono::milliseconds duration) const {
+  if (duration <= std::chrono::seconds(30)) return std::nullopt;  // Last.fm ignores short tracks
+  ScrobbleRule r = rule();
+  if (!r.by_percent && !r.by_time) r.by_percent = true;  // nothing ticked: fall back to the percentage
+  std::optional<std::chrono::milliseconds> at;
+  if (r.by_percent) at = duration * r.percent / 100;
+  if (r.by_time) {
+    const std::chrono::milliseconds t = std::chrono::minutes(r.minutes);
+    if (t <= duration && (!at || t < *at)) at = t;
+  }
+  return at;
+}
 
 void LastFmScrobbler::post(QMap<QString, QString> params, bool authenticated,
                            std::function<void(QByteArray)> success, Failure failure) {
@@ -185,7 +216,7 @@ void LastFmScrobbler::send_now_playing(const Track& track) {
 
 void LastFmScrobbler::love(const Track& track, bool loved) {
   const auto artists = artists_of(track.tags);
-  if (!connected() || artists.isEmpty() || track.tags.title.empty()) return;
+  if (!connected() || !sync_hearts() || artists.isEmpty() || track.tags.title.empty()) return;
   post({{"method", loved ? "track.love" : "track.unlove"},
         {"artist", artists.join("; ")},  // the same artist string scrobbles use, so they match
         {"track", QString::fromUtf8(track.tags.title)}},
@@ -194,7 +225,7 @@ void LastFmScrobbler::love(const Track& track, bool loved) {
 
 void LastFmScrobbler::scrobble(const Track& track, qint64 timestamp) {
   const auto artists = artists_of(track.tags);
-  if (!enabled() || !connected() || artists.isEmpty() || track.tags.title.empty() || track.audio.duration <= std::chrono::seconds(30)) return;
+  if (!enabled() || !connected() || artists.isEmpty() || track.tags.title.empty() || !scrobble_point(track.audio.duration)) return;
   QMap<QString, QString> p{{"method", "track.scrobble"},
                            {"artist[0]", artists.join("; ")},
                            {"track[0]", QString::fromUtf8(track.tags.title)},

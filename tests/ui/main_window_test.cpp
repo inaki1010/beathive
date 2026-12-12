@@ -29,6 +29,7 @@
 #include "ui/cover_picker.hpp"
 #include <QListWidget>
 #include "ui/nav_tree.hpp"
+#include "ui/queue_model.hpp"
 #include "ui/now_playing_stage.hpp"
 #include "ui/personalize_dialog.hpp"
 #include "ui/tile_grid.hpp"
@@ -637,16 +638,42 @@ TEST_CASE("ui: double-clicking another song of the playing album plays that song
   REQUIRE(tracks);
   REQUIRE(tracks->rowCount() >= 3);
 
-  emit tracks->cellDoubleClicked(0, 1);
+  auto dbl = [&](int row) {
+    const QPoint pos = tracks->visualRect(tracks->model()->index(row, 1)).center();
+    QMouseEvent e(QEvent::MouseButtonDblClick, pos, tracks->viewport()->mapToGlobal(pos), Qt::LeftButton,
+                  Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(tracks->viewport(), &e);
+  };
+  dbl(0);
   REQUIRE(wait_until([&] { return app.services->controller.now_playing().has_value(); }));
   const auto first = app.services->controller.now_playing()->track;
   QTest::qWait(100);
 
-  emit tracks->cellDoubleClicked(2, 1);  // same album: must switch songs, not pause
+  dbl(2);  // same album: must switch songs, not pause
   REQUIRE(wait_until([&] {
     auto now = app.services->controller.now_playing();
     return now && now->track != first;
   }));
   CHECK(app.services->engine.state() == playback::PlayState::Playing);
+  app.services->controller.stop();
+}
+
+TEST_CASE("ui: dragging songs in the queue reorders it") {
+  App app;
+  app.double_click_row(0);
+  REQUIRE(wait_until([&] { return app.services->controller.now_playing().has_value(); }));
+  auto order = [&] {
+    std::vector<std::uint64_t> ids;
+    for (const auto& e : app.services->controller.snapshot().entries) ids.push_back(e.entry_id);
+    return ids;
+  };
+  const auto before = order();
+  REQUIRE(before.size() == 5);
+  auto* model = static_cast<QueueModel*>(app.queue->model());
+  REQUIRE(wait_until([&] { return model->rowCount() == 5; }));
+  std::unique_ptr<QMimeData> drag(model->mimeData({model->index(3, 1), model->index(4, 1)}));
+  model->dropMimeData(drag.get(), Qt::MoveAction, 1, 0, {});
+  REQUIRE(wait_until([&] { return order() != before; }));
+  CHECK(order() == std::vector<std::uint64_t>{before[0], before[3], before[4], before[1], before[2]});
   app.services->controller.stop();
 }

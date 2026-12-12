@@ -8,7 +8,9 @@
 #include <QTimer>
 #include <QUrl>
 
+#include <chrono>
 #include <functional>
+#include <optional>
 
 #include "core/model/track.hpp"
 
@@ -28,6 +30,23 @@ class LastFmScrobbler : public QObject {
   bool connecting() const { return !pending_token_.isEmpty(); }
   bool enabled() const;
   void set_enabled(bool on);
+  bool sync_hearts() const;  // send hearts to Last.fm as loved tracks
+  void set_sync_hearts(bool on);
+
+  // When a playing song counts as listened to. Each enabled condition can trigger the scrobble;
+  // the earliest wins. Last.fm asks for at least half the song or four minutes, so the limits
+  // never go below those.
+  struct ScrobbleRule {
+    bool by_percent = true;
+    int percent = 50;      // 50..100
+    bool by_time = true;
+    int minutes = 4;       // 4..30
+  };
+  static constexpr int kMinPercent = 50, kMaxPercent = 100, kMinMinutes = 4, kMaxMinutes = 30;
+  ScrobbleRule rule() const;
+  void set_rule(ScrobbleRule r);
+  // How far into a song of `duration` it is scrobbled (nullopt: this rule never scrobbles it).
+  std::optional<std::chrono::milliseconds> scrobble_point(std::chrono::milliseconds duration) const;
 
   // Requests a token, emits authorization_url_ready for the browser, then polls until the user
   // approves BeatHive on last.fm (or gives up after a few minutes).

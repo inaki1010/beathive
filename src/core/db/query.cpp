@@ -274,7 +274,9 @@ Result<std::vector<AlbumSummary>> Query::albums(const TrackFilter& flt) {
   auto w = where_for(flt, std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now()));
   std::vector<AlbumSummary> out;
   BH_TRY(for_each_row(db_,
-      "SELECT t.album_artist_key, t.album, COUNT(*), MIN(t.year), SUM(t.duration_ms), MIN(t.art_id) "
+      "SELECT t.album_artist_key, t.album, COUNT(*), MIN(t.year), SUM(t.duration_ms), "
+      "COALESCE((SELECT a.art_id FROM album_cover a WHERE a.album_artist_key = t.album_artist_key AND a.album = t.album), "
+      "MIN(t.art_id)) "
       "FROM track t WHERE " + w.sql +
           " GROUP BY t.album_artist_key COLLATE NOCASE, t.album COLLATE NOCASE "
           "ORDER BY t.album_artist_key COLLATE NOCASE, t.album COLLATE NOCASE",

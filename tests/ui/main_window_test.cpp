@@ -25,6 +25,8 @@
 #include "core/tags/tag_io.hpp"
 #include "fs_test_util.hpp"
 #include "ui/album_tracks_view.hpp"
+#include "ui/cover_picker.hpp"
+#include <QListWidget>
 #include "ui/nav_tree.hpp"
 #include "ui/now_playing_stage.hpp"
 #include "ui/personalize_dialog.hpp"
@@ -420,6 +422,42 @@ TEST_CASE("ui: dismissing an album's context menu does nothing") {
   emit grid->context_requested(0, grid->mapToGlobal(QPoint(20, 20)));
   QTest::qWait(200);
   CHECK(!dialog_opened);
+}
+
+TEST_CASE("ui: choosing an album cover shows it for every song and survives a rescan") {
+  App a;
+  const auto music = a.dir.path / "music";
+  for (auto [name, color] : {std::pair{"front.png", Qt::red}, std::pair{"back.png", Qt::blue}}) {
+    QImage image(300, 300, QImage::Format_RGB32);  // big enough to count as a cover, not a thumbnail
+    image.fill(color);
+    for (int y = 0; y < 300; ++y) image.setPixel(y % 300, y, qRgb(y, 255 - y, 0));
+    REQUIRE(image.save(from_path(music / name)));
+  }
+  auto* model = static_cast<TrackTableModel*>(a.table->model());
+  const TrackId id = model->id_at(0);
+
+  ArtId chosen;
+  pick_menu_item("Choose Album Cover");
+  when_shown<CoverPickerDialog>([&](CoverPickerDialog* picker) {
+    auto* list = picker->findChild<QListWidget*>("cover_choices");
+    REQUIRE(list);
+    QListWidgetItem* back = nullptr;
+    for (int i = 0; i < list->count(); ++i)
+      if (list->item(i)->text() == "back.png") back = list->item(i);
+    REQUIRE(back);
+    list->setCurrentItem(back);
+    picker->findChild<QDialogButtonBox*>()->accepted();
+    chosen = picker->picked();
+  });
+  emit a.table->customContextMenuRequested(a.table->visualRect(a.cell(0, TrackTableModel::Title)).center());
+  REQUIRE(chosen);
+
+  auto art_of = [&](TrackId t) { return (*db::TrackRepo(a.services->db).get(t))->art; };
+  for (int row = 0; row < model->rowCount(); ++row) CHECK(art_of(model->id_at(row)) == chosen);
+
+  a.window->library().scan_all();  // a rescan sets the scanned cover; the choice still wins
+  REQUIRE(wait_until([&] { return !a.window->library().scanning(); }));
+  CHECK(art_of(id) == chosen);
 }
 
 TEST_CASE("ui: the album and tracks view shows every track of each album") {

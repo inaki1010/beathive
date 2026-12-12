@@ -18,6 +18,7 @@ add_executable(bh_tests
   unit/tags_test.cpp
   unit/scanner_test.cpp
   unit/cover_finder_test.cpp
+  unit/cover_choice_test.cpp
   unit/ring_test.cpp
   unit/decoder_test.cpp
   unit/engine_test.cpp

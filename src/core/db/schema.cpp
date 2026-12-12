@@ -8,7 +8,7 @@ namespace {
 
 // Append-only: never edit a shipped migration, add a new one.
 // Lists (artists, genres, ...) are stored joined with U+001F (unit separator).
-constexpr std::array<std::string_view, 3> kMigrations = {R"sql(
+constexpr std::array<std::string_view, 4> kMigrations = {R"sql(
 CREATE TABLE folder (
   id         INTEGER PRIMARY KEY,
   path       TEXT NOT NULL UNIQUE,
@@ -124,6 +124,26 @@ CREATE TABLE art_file (
   size   INTEGER NOT NULL,
   mtime  INTEGER NOT NULL,
   art_id INTEGER NOT NULL REFERENCES art(id) ON DELETE CASCADE
+);
+)sql", R"sql(
+-- Covers the user picked, kept apart from track.art_id (which the scanner owns), so a rescan
+-- never undoes a choice. A song's choice beats its album's, which beats the scanned cover.
+CREATE TABLE album_cover (
+  album_artist_key TEXT NOT NULL COLLATE NOCASE,
+  album            TEXT NOT NULL COLLATE NOCASE,
+  art_id           INTEGER NOT NULL REFERENCES art(id) ON DELETE CASCADE,
+  PRIMARY KEY (album_artist_key, album)
+);
+CREATE TABLE track_cover (
+  track_id INTEGER PRIMARY KEY REFERENCES track(id) ON DELETE CASCADE,
+  art_id   INTEGER NOT NULL REFERENCES art(id) ON DELETE CASCADE
+);
+-- Images the user added to an album's choices (they need not sit next to the music).
+CREATE TABLE album_cover_image (
+  album_artist_key TEXT NOT NULL COLLATE NOCASE,
+  album            TEXT NOT NULL COLLATE NOCASE,
+  art_id           INTEGER NOT NULL REFERENCES art(id) ON DELETE CASCADE,
+  PRIMARY KEY (album_artist_key, album, art_id)
 );
 )sql"};
 

@@ -99,7 +99,11 @@ constexpr const char* kSelect =
     "track_no, track_total, disc_no, disc_total, year, "                                     // 13-17
     "rg_track_gain, rg_track_peak, rg_album_gain, rg_album_peak, has_embedded_art, "         // 18-22
     "duration_ms, bitrate_kbps, sample_rate, channels, bit_depth, codec, "                   // 23-28
-    "rating, play_count, last_played, date_added, art_id FROM track ";                       // 29-33
+    "rating, play_count, last_played, date_added, "                                         // 29-32
+    // 33: the cover shown: the song's chosen cover, else its album's, else the scanned one
+    "COALESCE((SELECT c.art_id FROM track_cover c WHERE c.track_id = track.id), "
+    "(SELECT a.art_id FROM album_cover a WHERE a.album_artist_key = track.album_artist_key AND a.album = track.album), "
+    "art_id) FROM track ";
 
 Track read_track(const Statement& s) {
   Track t;

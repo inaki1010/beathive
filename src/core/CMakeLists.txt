@@ -17,6 +17,7 @@ endif()
 
 add_library(bh_core STATIC
   db/art_repo.cpp
+  db/cover_repo.cpp
   db/folder_repo.cpp
   db/playlist_repo.cpp
   db/query.cpp
@@ -24,6 +25,7 @@ add_library(bh_core STATIC
   db/schema.cpp
   db/sqlite.cpp
   db/track_repo.cpp
+  library/cover_choices.cpp
   library/cover_finder.cpp
   library/scanner.cpp
   model/queue.cpp

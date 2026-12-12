@@ -208,6 +208,7 @@ class MainWindow : public QMainWindow {
   AlbumSort album_sort_ = AlbumSort::ArtistTitle;
   GenreSort genre_sort_ = GenreSort::Biggest;
   PlaylistSort playlist_sort_ = PlaylistSort::NameAsc;
+  bool hide_featured_ = false;
   std::vector<std::size_t> playlist_rows_;
 };
 

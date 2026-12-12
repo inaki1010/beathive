@@ -571,6 +571,10 @@ void MainWindow::build_ui() {
     if (const TrackId id = model_.id_at(i.row())) set_rating(id, stars);
   });
   for (TileGrid* grid : {albums_grid_, genres_view_->albums_grid()}) {
+    connect(grid, &TileGrid::track_context_requested, this, [this](int i, int row, const QPoint& global) {
+      if (i >= 0 && static_cast<std::size_t>(i) < albums_.size())
+        show_tile_menu(album_track_ids(albums_[static_cast<std::size_t>(i)]), row, global, tr("Play"));
+    });
     connect(grid, &TileGrid::rating_requested, this, &MainWindow::set_rating);
     connect(grid, &TileGrid::loved_requested, this, [this](TrackId id, bool loved) { set_loved({id}, loved); });
   }
@@ -799,6 +803,11 @@ void MainWindow::apply_personalization(const Personalization& p, bool theme_too)
   }
   nav_->set_library_shortcuts_visible(p.library_shortcuts);
   nav_->set_playlists_visible(p.sidebar_playlists);
+  if (p.hide_featured_artists != hide_featured_) {
+    hide_featured_ = p.hide_featured_artists;
+    artists_stale_ = true;
+    reload_timer_.start();
+  }
   now_playing_stage_->set_layout(p.stage_layout == Personalization::StageLayout::CoverAndLyrics ? NowPlayingStage::Layout::Album
                                  : p.stage_layout == Personalization::StageLayout::CoverOnly    ? NowPlayingStage::Layout::Cover
                                                                                                 : NowPlayingStage::Layout::Lyrics);
@@ -1203,6 +1212,7 @@ void MainWindow::restore_settings() {
     p.cover_titles = settings_.value("view/cover_titles", true).toBool();
     p.library_shortcuts = settings_.value("view/library_shortcuts", true).toBool();
     p.sidebar_playlists = settings_.value("view/sidebar_playlists", false).toBool();
+    p.hide_featured_artists = settings_.value("view/hide_featured_artists", false).toBool();
     const QString stage = settings_.value("view/stage_layout").toString();
     p.stage_layout = stage == "album"   ? Personalization::StageLayout::CoverAndLyrics
                      : stage == "cover" ? Personalization::StageLayout::CoverOnly
@@ -1322,6 +1332,7 @@ void MainWindow::save_settings() {
     settings_.setValue("view/cover_titles", p.cover_titles);
     settings_.setValue("view/library_shortcuts", p.library_shortcuts);
     settings_.setValue("view/sidebar_playlists", p.sidebar_playlists);
+    settings_.setValue("view/hide_featured_artists", p.hide_featured_artists);
     settings_.setValue("view/stage_layout", p.stage_layout == Personalization::StageLayout::CoverAndLyrics ? "album"
                                             : p.stage_layout == Personalization::StageLayout::CoverOnly    ? "cover"
                                                                                                            : "lyrics");
@@ -1378,6 +1389,15 @@ void MainWindow::reload_all() {
     db::TrackFilter all;  // the sidebar lists every artist that matches the search, whatever is selected
     all.search = stdstr(search_->text());
     if (auto artists = db::Query(app_.db).artists(all)) {
+      if (hide_featured_)
+        if (auto leads = db::Query(app_.db).album_artist_names()) {
+          std::erase_if(*artists, [&](const ArtistSummary& a) {
+            std::string key = a.name;
+            for (char& c : key)
+              if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+            return !leads->contains(key);
+          });
+        }
       sort_artists(*artists, artist_sort_);
       std::map<std::string, QIcon> icons;
       for (const auto& artist : *artists) {
@@ -1601,6 +1621,11 @@ void MainWindow::show_tile_menu(const std::vector<TrackId>& ids, int row, const 
   auto* next = menu.addAction(tr("Queue Next"));
   auto* queue = menu.addAction(tr("Add to Queue"));
   add_playlist_menu(menu, picked_ids);
+  const bool all_loved = std::all_of(picked_ids.begin(), picked_ids.end(), [this](TrackId id) {
+    const Track* t = cache_.get(id);
+    return t && t->lib.loved;
+  });
+  auto* love = menu.addAction(all_loved ? tr("Remove Heart") : tr("Heart"));
   menu.addSeparator();
   auto* edit_song = one ? menu.addAction(tr("Edit song metadata…")) : nullptr;
   auto* edit_album = menu.addAction(tr("Edit album metadata…"));
@@ -1614,6 +1639,7 @@ void MainWindow::show_tile_menu(const std::vector<TrackId>& ids, int row, const 
   if (!picked) return;  // dismissed (edit_song is null for a whole album, so it would match)
   if (picked == song_cover) return choose_cover(picked_ids[0], false);
   if (picked == album_cover) return choose_cover(ids[0], true);
+  if (picked == love) return set_loved(picked_ids, !all_loved);
   handle_lyrics_action(picked, lyrics, picked_ids);
   if (picked == play) play_ids(ids, one ? row : 0);
   else if (picked == next) app_.controller.play_next(picked_ids);

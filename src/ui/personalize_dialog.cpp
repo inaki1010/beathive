@@ -163,6 +163,8 @@ PersonalizeDialog::PersonalizeDialog(const Personalization& current, QWidget* pa
   lay->addWidget(shortcuts_);
   sidebar_playlists_ = new QCheckBox(tr("Show playlists in the left sidebar"), this);
   lay->addWidget(sidebar_playlists_);
+  hide_featured_ = new QCheckBox(tr("Hide artists without an album of their own (featured artists)"), this);
+  lay->addWidget(hide_featured_);
 
   // Now playing
   lay->addSpacing(10);
@@ -201,7 +203,7 @@ PersonalizeDialog::PersonalizeDialog(const Personalization& current, QWidget* pa
   });
   connect(cover_size_, &QSlider::valueChanged, this, &PersonalizeDialog::edited);
   connect(stage_layout_, &QButtonGroup::idClicked, this, &PersonalizeDialog::edited);
-  for (auto* box : {compact_, titles_, shortcuts_, sidebar_playlists_, stage_controls_})
+  for (auto* box : {compact_, titles_, shortcuts_, sidebar_playlists_, hide_featured_, stage_controls_})
     connect(box, &QCheckBox::toggled, this, &PersonalizeDialog::edited);
 }
 
@@ -222,6 +224,7 @@ void PersonalizeDialog::load(const Personalization& p) {
   titles_->setChecked(p.cover_titles);
   shortcuts_->setChecked(p.library_shortcuts);
   sidebar_playlists_->setChecked(p.sidebar_playlists);
+  hide_featured_->setChecked(p.hide_featured_artists);
   stage_layout_->button(static_cast<int>(p.stage_layout))->setChecked(true);
   stage_controls_->setChecked(p.stage_controls);
   loading_ = false;
@@ -266,6 +269,7 @@ void PersonalizeDialog::edited() {
   p.cover_titles = titles_->isChecked();
   p.library_shortcuts = shortcuts_->isChecked();
   p.sidebar_playlists = sidebar_playlists_->isChecked();
+  p.hide_featured_artists = hide_featured_->isChecked();
   p.stage_layout = static_cast<Personalization::StageLayout>(stage_layout_->checkedId());
   p.stage_controls = stage_controls_->isChecked();
   cover_size_label_->setText(tr("%1 px").arg(p.cover_size));

@@ -53,6 +53,7 @@ class TileDetail : public QWidget {
   void play_requested(int start_row);
   void rating_requested(TrackId track, int stars);
   void loved_requested(TrackId track, bool loved);
+  void context_requested(int row, const QPoint& global_pos);  // right-click on a song
 
  private:
   QLabel *title_, *meta_;
@@ -93,6 +94,7 @@ class TileGrid : public QAbstractScrollArea {
   void play_requested(int index, int start_row, bool album_current);
   void context_requested(int index, const QPoint& global_pos);
   void activated(int index);  // clicked, when not expandable
+  void track_context_requested(int index, int row, const QPoint& global_pos);  // a song in the open panel
   void rating_requested(TrackId track, int stars);
   void loved_requested(TrackId track, bool loved);
 

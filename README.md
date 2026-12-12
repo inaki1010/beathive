@@ -62,7 +62,7 @@ An artist sidebar (F8) and filter browser (F7) narrow any view. Ctrl+F searches 
 - **Tools ▸ Fix Featured Artists…** turns `Artist ft. Guest` into separate artist entries and sets the album artist to the main artist, so guests stop appearing as their own artists and albums stay together. Every change is previewed before it is written.
 
 ### Personalize
-**View ▸ Personalize…** (Ctrl+,): dark/light theme, accent colour (presets or any custom colour), cover size, compact grid, titles under covers, Library shortcuts and playlists in the sidebar, and Now Playing layout and fullscreen controls. Changes apply live.
+**View ▸ Personalize…** (Ctrl+,): dark/light theme, accent colour (presets or any custom colour), cover size, compact grid, titles under covers, Library shortcuts and playlists in the sidebar, hiding artists who only feature on other people's albums, and Now Playing layout and fullscreen controls. Changes apply live.
 
 ![BeatHive, light theme, Album & Tracks view](docs/screenshot-albums-light.png)
 

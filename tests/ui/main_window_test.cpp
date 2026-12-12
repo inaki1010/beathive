@@ -677,3 +677,18 @@ TEST_CASE("ui: dragging songs in the queue reorders it") {
   CHECK(order() == std::vector<std::uint64_t>{before[0], before[3], before[4], before[1], before[2]});
   app.services->controller.stop();
 }
+
+TEST_CASE("ui: right-clicking a song in an open album offers the song menu") {
+  App app;
+  auto* selector = app.window->findChild<ViewSelector*>("view_selector");
+  auto* grid = app.window->findChild<TileGrid*>("album_grid");
+  selector->set_mode(ViewMode::Covers);
+  REQUIRE(wait_until([&] { return grid->count() > 0; }));
+  grid->set_expanded(0);
+  auto* tracks = grid->findChild<QTableWidget*>("album_tracks");
+  REQUIRE(tracks);
+  QTest::qWait(100);
+  pick_menu_item("Add to Queue");
+  emit tracks->customContextMenuRequested(tracks->visualRect(tracks->model()->index(2, 1)).center());
+  REQUIRE(wait_until([&] { return app.services->controller.snapshot().entries.size() == 1; }));
+}

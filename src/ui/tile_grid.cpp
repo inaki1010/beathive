@@ -123,6 +123,13 @@ TileDetail::TileDetail(QWidget* parent) : QWidget(parent) {
   // Qt drops whenever the press and the double-click don't land on the very same (still valid)
   // index; a click in the stars column is a rating, not "play".
   table_->viewport()->installEventFilter(this);
+  table_->setContextMenuPolicy(Qt::CustomContextMenu);
+  connect(table_, &QWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
+    const QModelIndex index = table_->indexAt(pos);
+    if (!index.isValid()) return;
+    table_->selectRow(index.row());
+    emit context_requested(index.row(), table_->viewport()->mapToGlobal(pos));
+  });
 }
 
 bool TileDetail::eventFilter(QObject* watched, QEvent* e) {
@@ -197,6 +204,9 @@ TileGrid::TileGrid(CoverCache& covers, DetailOf detail_of, QWidget* parent)
   detail_ = new TileDetail(viewport());
   detail_->hide();
   connect(detail_, &TileDetail::rating_requested, this, &TileGrid::rating_requested);
+  connect(detail_, &TileDetail::context_requested, this, [this](int row, const QPoint& global) {
+    if (expanded_ >= 0) emit track_context_requested(expanded_, row, global);
+  });
   connect(detail_, &TileDetail::loved_requested, this, &TileGrid::loved_requested);
   connect(detail_, &TileDetail::play_requested, this, [this](int row) {
     // row -1 is the album's play button while the album is playing: pause / resume. A track row

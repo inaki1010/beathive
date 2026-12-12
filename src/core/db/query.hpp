@@ -1,5 +1,6 @@
 #pragma once
 #include <optional>
+#include <set>
 #include <string>
 #include <variant>
 #include <vector>
@@ -65,6 +66,9 @@ class Query {
   // Browse lists: each applies the filter, so selecting a genre narrows artists, etc.
   Result<std::vector<GenreCount>> genres(const TrackFilter& f);
   Result<std::vector<ArtistSummary>> artists(const TrackFilter& f);
+  // Lower-cased names of everyone credited as an album's artist: each album artist, or the first
+  // track artist where a song has no album artist. People who only ever feature are not in it.
+  Result<std::set<std::string>> album_artist_names();
   Result<std::vector<AlbumSummary>> albums(const TrackFilter& f);
   Result<std::vector<int>> years(const TrackFilter& f);  // descending
 

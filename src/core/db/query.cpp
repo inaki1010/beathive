@@ -270,6 +270,30 @@ Result<std::vector<ArtistSummary>> Query::artists(const TrackFilter& flt) {
   return out;
 }
 
+Result<std::set<std::string>> Query::album_artist_names() {
+  std::set<std::string> names;
+  auto lower = [](std::string s) {
+    for (char& c : s)
+      if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    return s;
+  };
+  BH_TRY(for_each_row(db_, "SELECT DISTINCT album_artists, artists FROM track WHERE missing = 0", {}, [&](Statement& s) {
+    const std::string album_artists = s.text(0), artists = s.text(1);
+    if (!album_artists.empty()) {
+      std::size_t start = 0;
+      for (;;) {
+        const auto end = album_artists.find('\x1f', start);
+        names.insert(lower(album_artists.substr(start, end == std::string::npos ? end : end - start)));
+        if (end == std::string::npos) break;
+        start = end + 1;
+      }
+    } else if (!artists.empty()) {
+      names.insert(lower(artists.substr(0, artists.find('\x1f'))));
+    }
+  }));
+  return names;
+}
+
 Result<std::vector<AlbumSummary>> Query::albums(const TrackFilter& flt) {
   auto w = where_for(flt, std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now()));
   std::vector<AlbumSummary> out;

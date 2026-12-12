@@ -4,6 +4,7 @@
 #include <QTableView>
 #include <QTableWidget>
 #include <QtTest/QtTest>
+#include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 
 #include "core/db/folder_repo.hpp"
@@ -223,7 +224,10 @@ TEST_CASE("ui: the covers view opens an album's track list on click") {
   CHECK(app.table->isHidden());
   CHECK(grid->expanded() == -1);
 
-  const QPoint tile(grid->viewport()->width() / 2, 30);  // first cover, centered in the grid
+  constexpr int cell_width = 188;
+  const int cols = std::max(1, (grid->viewport()->width() - 24) / cell_width);
+  const int left = std::max(12, (grid->viewport()->width() - cols * cell_width) / 2);
+  const QPoint tile(left + 106, 30);  // center of the first cover in the centered grid
   QTest::mouseClick(grid->viewport(), Qt::LeftButton, {}, tile);
   CHECK(grid->expanded() == 0);
   auto* tracks = grid->findChild<QTableWidget*>("album_tracks");

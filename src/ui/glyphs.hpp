@@ -11,7 +11,7 @@ namespace bh::ui {
 enum class Glyph {
   Play, Pause, Stop, Prev, Next, Shuffle, Repeat, RepeatOne,
   Volume, VolumeMute, Search, Close, Note, Clock, PlusCircle, Queue, Columns,
-  Equalizer, Star, StarOutline, Hex, SortUp, SortDown,
+  Equalizer, Star, StarOutline, Hex, SortUp, SortDown, Back,
 };
 
 // `level` only matters for Volume: 0 = no waves .. 2 = two waves.

@@ -36,10 +36,11 @@ constexpr EnumNames<RuleOp, 10> kOps{{{
     {RuleOp::Less, "less"}, {RuleOp::Equal, "equal"}, {RuleOp::InLastDays, "in_last_days"},
     {RuleOp::NotInLastDays, "not_in_last_days"}}}};
 
-constexpr EnumNames<SortField, 9> kSorts{{{
+constexpr EnumNames<SortField, 10> kSorts{{{
     {SortField::Title, "title"}, {SortField::Artist, "artist"}, {SortField::Album, "album"},
     {SortField::Year, "year"}, {SortField::Rating, "rating"}, {SortField::PlayCount, "play_count"},
-    {SortField::DateAdded, "date_added"}, {SortField::LastPlayed, "last_played"}, {SortField::Random, "random"}}}};
+    {SortField::DateAdded, "date_added"}, {SortField::LastPlayed, "last_played"}, {SortField::Random, "random"},
+    {SortField::Duration, "duration"}}}};
 
 json group_to_json(const RuleGroup& g) {
   json conds = json::array();

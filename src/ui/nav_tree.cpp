@@ -1,6 +1,7 @@
 #include "ui/nav_tree.hpp"
 
 #include <QHeaderView>
+#include <QMouseEvent>
 #include <QLabel>
 #include <QResizeEvent>
 #include <QStyle>
@@ -121,6 +122,18 @@ void NavTree::select(NavSource s) {
   }
   for (int i = 0; i < 3; ++i) source_buttons_[i]->setChecked(kSources[i] == s);
   if (changed) emit selectionChanged();
+}
+
+// Clicking the artist that is already selected unselects it and goes back to All Music.
+void NavTree::mousePressEvent(QMouseEvent* e) {
+  if (e->button() == Qt::LeftButton) {
+    auto* it = itemAt(e->position().toPoint());
+    if (it && it == currentItem() && it->data(0, kArtistRole).isValid()) {
+      select(NavSource::AllMusic);
+      return;
+    }
+  }
+  QTreeWidget::mousePressEvent(e);
 }
 
 void NavTree::set_library_shortcuts_visible(bool visible) {

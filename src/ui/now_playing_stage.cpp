@@ -764,6 +764,16 @@ void NowPlayingStage::paint_lyrics(QPainter& p, const QRect& area) {
   p.setFont(font);
   const double center_y = area.center().y();
 
+  if (lines_.empty() && !track_.id) {
+    // Nothing playing: the hint sits in the middle of the stage, whatever the layout.
+    QFont small = this->font();
+    small.setPixelSize(std::clamp(height() / 28, 16, 24));
+    small.setWeight(QFont::Medium);
+    p.setFont(small);
+    p.setPen(QColor(255, 255, 255, 170));
+    p.drawText(rect().adjusted(40, 0, -40, 0), Qt::AlignCenter | Qt::TextWordWrap, lyric_status_);
+    return;
+  }
   if (lines_.empty()) {
     QFont small = this->font();
     small.setPixelSize(std::clamp(area.height() / 14, 16, 26));

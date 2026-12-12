@@ -189,6 +189,7 @@ std::string order_by(TrackSort s) {
     case SortField::PlayCount: primary = "t.play_count"; break;
     case SortField::DateAdded: primary = "t.date_added"; break;
     case SortField::LastPlayed: primary = "t.last_played"; break;
+    case SortField::Duration: primary = "t.duration_ms"; break;
     case SortField::Random: return " ORDER BY RANDOM()";
   }
   return " ORDER BY " + primary + dir +

@@ -31,6 +31,8 @@ constexpr int kMargin = 12;
 constexpr int kPanelGap = 10;         // space above and below the open panel (the caret lives in the top one)
 constexpr int kDetailHeader = 70;
 constexpr std::size_t kMaxVisibleRows = 10;
+constexpr int kCompactCover = 150;  // the size compact covers aim for before stretching to fit
+constexpr int kCompactGap = 4;
 }  // namespace
 
 TileItem album_item(const AlbumSummary& a) {
@@ -82,6 +84,10 @@ TileDetail::TileDetail(QWidget* parent) : QWidget(parent) {
   table_->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Fixed);
   table_->setColumnWidth(0, 52);
   table_->setColumnWidth(2, 76);
+  // A scroll area's minimum size hint is taller than one or two rows; left alone, the layout
+  // squeezes the header to make room and the first track overlaps the album details.
+  table_->setMinimumHeight(kRowHeight);
+  table_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Ignored);
 
   auto* names = new QVBoxLayout;
   names->setSpacing(2);
@@ -167,49 +173,84 @@ void TileGrid::set_playback(TrackId id, playback::PlayState state) {
   detail_->set_playback(id, state);
 }
 
-int TileGrid::columns() const { return std::max(1, (viewport()->width() + 2 * kPad) / kCellW); }
+int TileGrid::pad() const { return compact_ ? kCompactGap / 2 : kPad; }
+int TileGrid::margin() const { return compact_ ? kCompactGap : kMargin; }
+int TileGrid::cell_w() const { return cover_px_ + 2 * pad(); }
+int TileGrid::cell_h() const { return cover_px_ + (titles_ ? kTextHeight : 0) + 2 * pad(); }
+
+int TileGrid::columns() const {
+  if (compact_) return compact_columns_;
+  return std::max(1, (viewport()->width() + 2 * pad()) / cell_w());
+}
+
+void TileGrid::set_compact(bool on) {
+  if (compact_ == on) return;
+  compact_ = on;
+  relayout();
+  if (expanded_ >= 0) reveal_panel();
+}
+
+void TileGrid::set_titles_visible(bool on) {
+  if (titles_ == on) return;
+  titles_ = on;
+  relayout();
+  if (expanded_ >= 0) reveal_panel();
+}
+
+// Compact covers fill the width exactly: as many columns as fit at about kCompactCover, then
+// every cover grows to share out the slack.
+void TileGrid::update_metrics() {
+  if (!compact_) {
+    cover_px_ = kCover;
+    return;
+  }
+  const int avail = std::max(1, viewport()->width() - 2 * kCompactGap);
+  compact_columns_ = std::max(1, (avail + kCompactGap) / (kCompactCover + kCompactGap));
+  cover_px_ = std::max(40, (avail - (compact_columns_ - 1) * kCompactGap) / compact_columns_);
+}
 int TileGrid::grid_left() const {
-  const int artwork_width = columns() * kCover + (columns() - 1) * (kCellW - kCover);
+  const int artwork_width = columns() * cover_px_ + (columns() - 1) * (cell_w() - cover_px_);
   return std::max(0, (viewport()->width() - artwork_width) / 2);
 }
 int TileGrid::row_count() const { return (count() + columns() - 1) / columns(); }
 int TileGrid::panel_height() const { return expanded_ >= 0 ? detail_->height() + 2 * kPanelGap : 0; }
 
 int TileGrid::row_top(int row) const {
-  int y = kMargin + row * kCellH;
+  int y = margin() + row * cell_h();
   if (expanded_ >= 0 && row > expanded_ / columns()) y += panel_height();
   return y;
 }
 
-int TileGrid::panel_top() const { return kMargin + (expanded_ / columns() + 1) * kCellH; }
-int TileGrid::content_height() const { return 2 * kMargin + row_count() * kCellH + panel_height(); }
+int TileGrid::panel_top() const { return margin() + (expanded_ / columns() + 1) * cell_h(); }
+int TileGrid::content_height() const { return 2 * margin() + row_count() * cell_h() + panel_height(); }
 
 QRect TileGrid::tile_rect(int index) const {
   const int cols = columns();
-  return {grid_left() + (index % cols) * kCellW - kPad, row_top(index / cols), kCellW, kCellH};
+  return {grid_left() + (index % cols) * cell_w() - pad(), row_top(index / cols), cell_w(), cell_h()};
 }
 
 int TileGrid::index_at(const QPoint& pos) const {
   const int y = pos.y() + verticalScrollBar()->value();
   for (int row = 0, rows = row_count(); row < rows; ++row) {
     const int top = row_top(row);
-    if (y < top || y >= top + kCellH) continue;
-    const int col = (pos.x() - (grid_left() - kPad)) / kCellW;
+    if (y < top || y >= top + cell_h()) continue;
+    const int col = (pos.x() - (grid_left() - pad())) / cell_w();
     const int i = row * columns() + col;
-    return pos.x() >= grid_left() - kPad && col < columns() && i < count() ? i : -1;
+    return pos.x() >= grid_left() - pad() && col < columns() && i < count() ? i : -1;
   }
   return -1;
 }
 
 void TileGrid::relayout() {
+  update_metrics();
   if (expanded_ >= 0) {
-    detail_->setFixedSize(std::max(200, viewport()->width() - 2 * kMargin), detail_->height());
-    detail_->move(kMargin, panel_top() + kPanelGap - verticalScrollBar()->value());
+    detail_->setFixedSize(std::max(200, viewport()->width() - 2 * margin()), detail_->height());
+    detail_->move(margin(), panel_top() + kPanelGap - verticalScrollBar()->value());
   }
   auto* bar = verticalScrollBar();
   bar->setPageStep(viewport()->height());
   bar->setRange(0, std::max(0, content_height() - viewport()->height()));
-  if (expanded_ >= 0) detail_->move(kMargin, panel_top() + kPanelGap - bar->value());
+  if (expanded_ >= 0) detail_->move(margin(), panel_top() + kPanelGap - bar->value());
   viewport()->update();
 }
 
@@ -267,43 +308,91 @@ void TileGrid::paint_tile(QPainter& p, int index) {
   const TileItem& item = items_[static_cast<std::size_t>(index)];
   const bool open = index == expanded_;
 
-  if (open || index == hover_) {
+  const bool roomy = !compact_ && titles_;  // a highlight around the whole cell, text and all
+  if (roomy && (open || index == hover_)) {
     p.setPen(Qt::NoPen);
     p.setBrush(open ? t.accent_tint : t.hover);
     p.drawRoundedRect(cell.adjusted(2, 2, -2, -2), 8, 8);
   }
-  if (hasFocus() && index == current_ && !open) {
+  if (roomy && hasFocus() && index == current_ && !open) {
     p.setPen(QPen(t.faint, 1));
     p.setBrush(Qt::NoBrush);
     p.drawRoundedRect(cell.adjusted(2, 2, -2, -2), 8, 8);
   }
 
-  const QRect cover(cell.left() + kPad, cell.top() + kPad, kCover, kCover);
+  const QRect cover(cell.left() + pad(), cell.top() + pad(), cover_px_, cover_px_);
   p.fillRect(cover, t.raised);
-  const QPixmap pm = covers_.get(item.art, static_cast<int>(kCover * devicePixelRatioF()));
-  if (pm.isNull()) {
-    const int inset = kCover * 3 / 10;
+  const QPixmap pm = item.mosaic.size() >= 4 ? QPixmap() : covers_.get(item.art, static_cast<int>(cover_px_ * devicePixelRatioF()));
+  if (item.mosaic.size() >= 4) {
+    const int half = cover_px_ / 2;
+    for (int k = 0; k < 4; ++k) {
+      const QRect cell_rect(cover.left() + (k % 2) * half, cover.top() + (k / 2) * half, half, half);
+      const QPixmap part = covers_.get(item.mosaic[static_cast<std::size_t>(k)], static_cast<int>(half * devicePixelRatioF()));
+      if (part.isNull()) continue;
+      // Crop to a square so every quarter is filled edge to edge.
+      const QSizeF s = QSizeF(part.size());
+      const qreal side = std::min(s.width(), s.height());
+      p.drawPixmap(QRectF(cell_rect), part, QRectF((s.width() - side) / 2, (s.height() - side) / 2, side, side));
+    }
+  } else if (pm.isNull()) {
+    const int inset = cover_px_ * 3 / 10;
     paint_glyph(p, Glyph::Note, QRectF(cover).adjusted(inset, inset, -inset, -inset), t.faint);
   } else {
     const QSizeF logical = QSizeF(pm.size()) / pm.devicePixelRatio();  // scaled to fit; centre non-square art
-    p.drawPixmap(QRectF(cover.left() + (kCover - logical.width()) / 2, cover.top() + (kCover - logical.height()) / 2,
+    p.drawPixmap(QRectF(cover.left() + (cover_px_ - logical.width()) / 2, cover.top() + (cover_px_ - logical.height()) / 2,
                         logical.width(), logical.height()),
                  pm, QRectF(pm.rect()));
   }
+  if (!roomy) paint_cover_overlay(p, cover, item, open);
+  if (!titles_) return;
   QFont title = font();
   title.setWeight(QFont::DemiBold);
-  const QRect title_rect(cover.left(), cover.bottom() + 8, kCover, 17);
-  const QRect sub_rect(cover.left(), title_rect.bottom() + 3, kCover, 16);
+  const QRect title_rect(cover.left(), cover.bottom() + 8, cover_px_, 17);
+  const QRect sub_rect(cover.left(), title_rect.bottom() + 3, cover_px_, 16);
   p.setFont(title);
   p.setPen(t.text);
   p.drawText(title_rect, Qt::AlignLeft | Qt::AlignVCenter,
-             QFontMetrics(title).elidedText(item.title, Qt::ElideRight, kCover));
+             QFontMetrics(title).elidedText(item.title, Qt::ElideRight, cover_px_));
   QFont sub = font();
   sub.setPointSizeF(sub.pointSizeF() * 0.9);
   p.setFont(sub);
   p.setPen(t.dim);
   p.drawText(sub_rect, Qt::AlignLeft | Qt::AlignVCenter,
-             QFontMetrics(sub).elidedText(item.subtitle, Qt::ElideRight, kCover));
+             QFontMetrics(sub).elidedText(item.subtitle, Qt::ElideRight, cover_px_));
+}
+
+// Tiles without room for a highlight around them mark hover and the open album on the cover
+// itself; without titles under the covers, the title shows over the cover instead.
+void TileGrid::paint_cover_overlay(QPainter& p, const QRect& cover, const TileItem& item, bool open) {
+  const Theme& t = theme();
+  const int index = static_cast<int>(&item - items_.data());
+  const bool hot = index == hover_ || open;
+  if (hot && titles_) p.fillRect(cover, QColor(255, 255, 255, 22));
+  if (hot && !titles_) {
+    const int band = std::min(cover.height(), 58);
+    QLinearGradient shade(0, cover.bottom() - band, 0, cover.bottom());
+    shade.setColorAt(0, QColor(0, 0, 0, 0));
+    shade.setColorAt(1, QColor(0, 0, 0, 200));
+    p.fillRect(QRect(cover.left(), cover.bottom() - band + 1, cover.width(), band), shade);
+    const int inner = cover.width() - 16;
+    QFont title = font();
+    title.setWeight(QFont::DemiBold);
+    QFont sub = font();
+    sub.setPointSizeF(sub.pointSizeF() * 0.88);
+    const QRect sub_rect(cover.left() + 8, cover.bottom() - 21, inner, 15);
+    const QRect title_rect(cover.left() + 8, sub_rect.top() - 18, inner, 17);
+    p.setFont(title);
+    p.setPen(Qt::white);
+    p.drawText(title_rect, Qt::AlignLeft | Qt::AlignVCenter, QFontMetrics(title).elidedText(item.title, Qt::ElideRight, inner));
+    p.setFont(sub);
+    p.setPen(QColor(255, 255, 255, 190));
+    p.drawText(sub_rect, Qt::AlignLeft | Qt::AlignVCenter, QFontMetrics(sub).elidedText(item.subtitle, Qt::ElideRight, inner));
+  }
+  if (open || (hasFocus() && index == current_)) {
+    p.setPen(QPen(open ? t.accent : t.faint, 2));
+    p.setBrush(Qt::NoBrush);
+    p.drawRect(QRectF(cover).adjusted(1, 1, -1, -1));
+  }
 }
 
 void TileGrid::paintEvent(QPaintEvent*) {
@@ -318,7 +407,7 @@ void TileGrid::paintEvent(QPaintEvent*) {
   const int cols = columns();
   for (int row = 0, rows = row_count(); row < rows; ++row) {
     const int top = row_top(row);
-    if (top + kCellH < view_top) continue;
+    if (top + cell_h() < view_top) continue;
     if (top > view_bottom) break;
     for (int i = row * cols; i < std::min(count(), (row + 1) * cols); ++i) paint_tile(p, i);
   }
@@ -340,7 +429,7 @@ void TileGrid::resizeEvent(QResizeEvent* e) {
 }
 
 void TileGrid::scrollContentsBy(int, int) {
-  if (expanded_ >= 0) detail_->move(kMargin, panel_top() + kPanelGap - verticalScrollBar()->value());
+  if (expanded_ >= 0) detail_->move(margin(), panel_top() + kPanelGap - verticalScrollBar()->value());
   viewport()->update();
 }
 
@@ -350,6 +439,7 @@ void TileGrid::mousePressEvent(QMouseEvent* e) {
   const int i = index_at(e->position().toPoint());
   if (i < 0) return;
   current_ = i;
+  if (!expandable_) return emit activated(i);
   set_expanded(i == expanded_ ? -1 : i);
 }
 
@@ -396,7 +486,8 @@ void TileGrid::keyPressEvent(QKeyEvent* e) {
     case Qt::Key_Return:
     case Qt::Key_Enter:
       if (current_ >= 0) {
-        if (e->key() == Qt::Key_Space) set_expanded(current_ == expanded_ ? -1 : current_);
+        if (!expandable_) emit activated(current_);
+        else if (e->key() == Qt::Key_Space) set_expanded(current_ == expanded_ ? -1 : current_);
         else emit play_requested(current_, 0, false);
       }
       return;
@@ -408,8 +499,8 @@ void TileGrid::keyPressEvent(QKeyEvent* e) {
   } else {
     auto* bar = verticalScrollBar();
     const QRect r = tile_rect(next);
-    if (r.top() < bar->value()) bar->setValue(r.top() - kMargin);
-    else if (r.bottom() > bar->value() + viewport()->height()) bar->setValue(r.bottom() - viewport()->height() + kMargin);
+    if (r.top() < bar->value()) bar->setValue(r.top() - margin());
+    else if (r.bottom() > bar->value() + viewport()->height()) bar->setValue(r.bottom() - viewport()->height() + margin());
   }
   viewport()->update();
 }

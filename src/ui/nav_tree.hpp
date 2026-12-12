@@ -31,6 +31,7 @@ class NavTree : public QTreeWidget {
 
  private:
   void resizeEvent(QResizeEvent*) override;
+  void mousePressEvent(QMouseEvent*) override;
   void refresh_icons();
   QTreeWidgetItem* artists_header_ = nullptr;
   QWidget* shortcuts_panel_ = nullptr;

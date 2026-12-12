@@ -21,6 +21,8 @@
 #include <QIcon>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QRandomGenerator>
+#include <QScrollBar>
 #include <QShortcut>
 #include <QSplitter>
 #include <QStatusBar>
@@ -229,11 +231,6 @@ void MainWindow::build_ui() {
   auto* clay = new QVBoxLayout(center);
   clay->setContentsMargins(0, 0, 0, 0);
   clay->setSpacing(1);
-  genres_view_ = new QListWidget(center);
-  genres_view_->setFrameShape(QFrame::NoFrame);
-  genres_view_->setUniformItemSizes(true);
-  genres_view_->setSelectionMode(QAbstractItemView::SingleSelection);
-  genres_view_->hide();
   albums_grid_ = new TileGrid(covers_, [this](int i) {
     const AlbumSummary& a = albums_[static_cast<std::size_t>(i)];
     const TileItem item = album_item(a);
@@ -242,6 +239,11 @@ void MainWindow::build_ui() {
   album_tracks_view_ = new AlbumTracksView(covers_, cache_, [this](int i) {
     return album_track_ids(albums_[static_cast<std::size_t>(i)]);
   }, this);
+  genres_view_ = new GenresView(covers_, [this](int i) {
+    const AlbumSummary& a = albums_[static_cast<std::size_t>(i)];
+    const TileItem item = album_item(a);
+    return detail_for(album_track_ids(a), item.title, item.subtitle);
+  }, center);
   views_ = new QStackedWidget(this);
   views_->addWidget(table_);
   views_->addWidget(album_tracks_view_);
@@ -395,6 +397,9 @@ void MainWindow::build_ui() {
   // --- wiring ---
   connect(nav_, &NavTree::selectionChanged, this, [this] {
     user_sorted_ = false;
+    // Picking an artist or a library source from Now Playing means "show me that": go back to
+    // the library view used last.
+    if (view_selector_->mode() == ViewMode::NowPlaying) view_selector_->set_mode(last_browse_mode_);
     reload_timer_.start();
   });
   connect(search_, &QLineEdit::textChanged, this, [this] {
@@ -403,9 +408,32 @@ void MainWindow::build_ui() {
   });
   connect(empty_add_, &QPushButton::clicked, this, &MainWindow::add_folder_dialog);
   connect(filter_, &FilterBrowser::filterChanged, this, &MainWindow::reload_tracks);
-  connect(genres_view_, &QListWidget::currentItemChanged, this, [this](QListWidgetItem* item) {
-    selected_genre_ = item && item->data(Qt::UserRole).isValid() ? std::optional<std::string>(stdstr(item->data(Qt::UserRole).toString())) : std::nullopt;
-    view_selector_->set_mode(ViewMode::Covers);
+  connect(genres_view_->genres_grid(), &TileGrid::activated, this, [this](int i) {
+    selected_genre_ = genres_[static_cast<std::size_t>(i)].name;
+    genres_view_->albums_grid()->set_expanded(-1);
+    reload_tracks();
+    genres_view_->albums_grid()->verticalScrollBar()->setValue(0);
+  });
+  connect(genres_view_->genres_grid(), &TileGrid::play_requested, this, [this](int i, int, bool) {
+    play_genre(genres_[static_cast<std::size_t>(i)].name, false);
+  });
+  connect(genres_view_->genres_grid(), &TileGrid::context_requested, this, [this](int i, const QPoint& global) {
+    show_genre_menu(genres_[static_cast<std::size_t>(i)].name, global);
+  });
+  connect(genres_view_, &GenresView::backRequested, this, [this] {
+    selected_genre_.reset();
+    reload_tracks();
+    genres_view_->genres_grid()->setFocus();
+  });
+  connect(genres_view_, &GenresView::playRequested, this, [this](bool shuffle) {
+    if (selected_genre_) play_genre(*selected_genre_, shuffle);
+  });
+  connect(genres_view_->albums_grid(), &TileGrid::play_requested, this, [this](int i, int row, bool album_current) {
+    if (album_current) app_.controller.toggle_pause();
+    else play_ids(album_track_ids(albums_[static_cast<std::size_t>(i)]), row);
+  });
+  connect(genres_view_->albums_grid(), &TileGrid::context_requested, this, [this](int i, const QPoint& global) {
+    show_tile_menu(album_track_ids(albums_[static_cast<std::size_t>(i)]), -1, global, tr("Play Album"));
   });
   connect(view_selector_, &ViewSelector::modeChanged, this, &MainWindow::set_view_mode);
   connect(now_playing_stage_, &NowPlayingStage::fullscreenRequested, this, &MainWindow::set_stage_fullscreen);
@@ -570,6 +598,20 @@ void MainWindow::build_menus() {
   connect(genres_view_action_, &QAction::triggered, this, [this] { view_selector_->set_mode(ViewMode::Genres); });
   connect(now_playing_view_action_, &QAction::triggered, this, [this] { view_selector_->set_mode(ViewMode::NowPlaying); });
   view->addSeparator();
+  compact_covers_action_ = view->addAction(tr("&Compact Album Covers"));
+  compact_covers_action_->setCheckable(true);
+  cover_titles_action_ = view->addAction(tr("Album &Titles Under Covers"));
+  cover_titles_action_->setCheckable(true);
+  cover_titles_action_->setChecked(true);
+  connect(compact_covers_action_, &QAction::toggled, this, [this](bool on) {
+    albums_grid_->set_compact(on);
+    genres_view_->albums_grid()->set_compact(on);
+  });
+  connect(cover_titles_action_, &QAction::toggled, this, [this](bool on) {
+    albums_grid_->set_titles_visible(on);
+    genres_view_->albums_grid()->set_titles_visible(on);
+  });
+  view->addSeparator();
   auto* themes = view->addMenu(tr("&Theme"));
   auto* group = new QActionGroup(this);
   const ThemeKind current = theme_from_name(settings_.value("view/theme", "dark").toString());
@@ -684,11 +726,13 @@ void MainWindow::restore_settings() {
   app_.engine.set_volume(slider_to_gain(vol));
   filter_action_->setChecked(settings_.value("view/filter_browser", true).toBool());
   shortcuts_action_->setChecked(settings_.value("view/library_shortcuts", true).toBool());
+  compact_covers_action_->setChecked(settings_.value("view/compact_covers", false).toBool());
+  cover_titles_action_->setChecked(settings_.value("view/cover_titles", true).toBool());
   now_playing_stage_->set_layout(settings_.value("view/stage_layout").toString() == "album" ? NowPlayingStage::Layout::Album
                                                                                           : NowPlayingStage::Layout::Lyrics);
   now_playing_stage_->set_controls_enabled(settings_.value("view/stage_controls", true).toBool());
   side_action_->setChecked(settings_.value("view/side_panel", true).toBool());
-  filter_->setVisible(filter_action_->isChecked());
+  filter_->hide();  // no longer part of the layout; it only feeds filters, so it must never draw
   {
     const QString mode = settings_.value("view/mode", "tracks").toString();
     view_selector_->set_mode(mode == "album_tracks" ? ViewMode::AlbumTracks : mode == "covers" ? ViewMode::Covers : mode == "genres" ? ViewMode::Genres : mode == "now_playing" ? ViewMode::NowPlaying : ViewMode::Tracks);
@@ -704,6 +748,8 @@ void MainWindow::save_settings() {
   settings_.setValue("playback/volume", transport_->volume_percent());
   settings_.setValue("view/filter_browser", filter_action_->isChecked());
   settings_.setValue("view/library_shortcuts", shortcuts_action_->isChecked());
+  settings_.setValue("view/compact_covers", compact_covers_action_->isChecked());
+  settings_.setValue("view/cover_titles", cover_titles_action_->isChecked());
   settings_.setValue("view/stage_layout", now_playing_stage_->layout() == NowPlayingStage::Layout::Album ? "album" : "lyrics");
   settings_.setValue("view/stage_controls", now_playing_stage_->controls_enabled());
   settings_.setValue("view/side_panel", side_action_->isChecked());
@@ -727,7 +773,7 @@ void MainWindow::closeEvent(QCloseEvent* e) {
 db::TrackFilter MainWindow::base_filter() const {
   db::TrackFilter f;
   f.search = stdstr(search_->text());
-  if (selected_genre_) f.genres = {*selected_genre_};
+  if (selected_genre_ && view_selector_->mode() == ViewMode::Genres) f.genres = {*selected_genre_};
   if (auto artist = nav_->current_artist()) f.artists = {*artist};
   RuleGroup rules;
   switch (nav_->current_source()) {
@@ -770,23 +816,6 @@ void MainWindow::reload_all() {
     }
   }
   filter_->set_base(base_filter());
-  {
-    const auto keep = selected_genre_;
-    QSignalBlocker block(genres_view_);
-    genres_view_->clear();
-    auto* all_genres = new QListWidgetItem(tr("All Genres"), genres_view_);
-    all_genres->setData(Qt::UserRole, QVariant{});
-    if (!keep) genres_view_->setCurrentItem(all_genres);
-    auto genre_filter = base_filter();
-    genre_filter.genres.clear();
-    if (auto genres = db::Query(app_.db).genres(genre_filter)) {
-      for (const auto& genre : *genres) {
-        auto* item = new QListWidgetItem(QString("%1  ·  %2 tracks").arg(qs(genre.name)).arg(genre.track_count), genres_view_);
-        item->setData(Qt::UserRole, qs(genre.name));
-        if (keep && *keep == genre.name) genres_view_->setCurrentItem(item);
-      }
-    }
-  }
   reload_tracks();
 }
 
@@ -817,6 +846,7 @@ void MainWindow::set_view_mode(ViewMode mode) {
       now_playing_view_action_->setChecked(true);
       break;
   }
+  if (mode != ViewMode::NowPlaying) last_browse_mode_ = mode;
   reload_tracks();
 }
 
@@ -848,13 +878,100 @@ void MainWindow::set_stage_fullscreen(bool fullscreen) {
   dialog->showFullScreen();
 }
 
+void MainWindow::reload_genres() {
+  db::TrackFilter filter = base_filter();
+  filter.genres.clear();
+  db::Query q(app_.db);
+  auto genres = q.genres(filter);
+  genres_ = genres ? std::move(*genres) : std::vector<db::GenreCount>{};
+  // Biggest genres first: the long tail of one-off tags sinks to the bottom.
+  std::stable_sort(genres_.begin(), genres_.end(), [](const db::GenreCount& a, const db::GenreCount& b) { return a.track_count > b.track_count; });
+
+  if (selected_genre_) {
+    auto it = std::find_if(genres_.begin(), genres_.end(), [this](const db::GenreCount& g) {
+      return QString::compare(qs(g.name), qs(*selected_genre_), Qt::CaseInsensitive) == 0;
+    });
+    if (it == genres_.end()) {
+      selected_genre_.reset();  // nothing left in it (a search or an artist narrowed it away)
+    } else {
+      filter.genres = {*selected_genre_};
+      auto albums = q.albums(filter);
+      const std::size_t album_count = albums ? albums->size() : 0;
+      genres_view_->show_genre(qs(it->name), QString("%1 · %2").arg(album_count == 1 ? tr("1 album") : tr("%1 albums").arg(album_count),
+                                                                    count_text(static_cast<std::size_t>(it->track_count))));
+      return;
+    }
+  }
+
+  std::vector<TileItem> items;
+  items.reserve(genres_.size());
+  for (const auto& g : genres_) {
+    filter.genres = {g.name};
+    auto albums = q.albums(filter);
+    TileItem item;
+    item.title = g.name.empty() ? tr("[No Genre]") : qs(g.name);
+    item.key = qs(g.name);
+    std::size_t album_count = 0;
+    if (albums) {
+      album_count = albums->size();
+      std::stable_sort(albums->begin(), albums->end(), [](const AlbumSummary& a, const AlbumSummary& b) { return a.track_count > b.track_count; });
+      for (const auto& a : *albums) {
+        if (!a.art) continue;
+        if (!item.art) item.art = a.art;
+        if (std::find(item.mosaic.begin(), item.mosaic.end(), a.art) == item.mosaic.end()) item.mosaic.push_back(a.art);
+        if (item.mosaic.size() == 4) break;
+      }
+    }
+    item.subtitle = QString("%1 · %2").arg(album_count == 1 ? tr("1 album") : tr("%1 albums").arg(album_count),
+                                          count_text(static_cast<std::size_t>(g.track_count)));
+    items.push_back(std::move(item));
+  }
+  genres_view_->genres_grid()->set_items(std::move(items));
+  genres_view_->show_overview();
+}
+
+std::vector<TrackId> MainWindow::genre_track_ids(const std::string& genre) {
+  db::TrackFilter filter = base_filter();
+  filter.genres = {genre};
+  auto ids = db::Query(app_.db).tracks(filter, {SortField::Artist, false});
+  return ids ? std::move(*ids) : std::vector<TrackId>{};
+}
+
+void MainWindow::play_genre(const std::string& genre, bool shuffle) {
+  const auto ids = genre_track_ids(genre);
+  if (ids.empty()) return;
+  app_.controller.set_shuffle(shuffle);
+  play_ids(ids, shuffle ? static_cast<int>(QRandomGenerator::global()->bounded(static_cast<quint32>(ids.size()))) : 0);
+}
+
+void MainWindow::show_genre_menu(const std::string& genre, const QPoint& global) {
+  QMenu menu(this);
+  auto* open = menu.addAction(tr("Open"));
+  menu.addSeparator();
+  auto* play = menu.addAction(tr("Play Genre"));
+  auto* shuffle = menu.addAction(tr("Shuffle Genre"));
+  auto* next = menu.addAction(tr("Play Next"));
+  auto* queue = menu.addAction(tr("Add to Queue"));
+  auto* picked = menu.exec(global);
+  if (picked == open) {
+    selected_genre_ = genre;
+    reload_tracks();
+  } else if (picked == play || picked == shuffle) {
+    play_genre(genre, picked == shuffle);
+  } else if (picked == next) {
+    app_.controller.play_next(genre_track_ids(genre));
+  } else if (picked == queue) {
+    app_.controller.enqueue(genre_track_ids(genre));
+  }
+}
+
 void MainWindow::reload_albums() {
   auto albums = db::Query(app_.db).albums(current_filter());
   albums_ = albums ? std::move(*albums) : std::vector<AlbumSummary>{};
-  if (view_selector_->mode() == ViewMode::Covers) {
+  if (view_selector_->mode() == ViewMode::Covers || view_selector_->mode() == ViewMode::Genres) {
     std::vector<TileItem> items;
     for (const auto& a : albums_) items.push_back(album_item(a));
-    albums_grid_->set_items(std::move(items));
+    (view_selector_->mode() == ViewMode::Covers ? albums_grid_ : genres_view_->albums_grid())->set_items(std::move(items));
   } else {
     std::vector<AlbumBlock> blocks;
     for (const auto& a : albums_) {
@@ -931,7 +1048,12 @@ void MainWindow::reload_tracks() {
                 : total_min >= 60    ? tr(" · %1 h %2 min").arg(total_min / 60).arg(total_min % 60)
                                      : tr(" · %1 min").arg(total_min);
     }
-  if (view_selector_->mode() == ViewMode::Covers || view_selector_->mode() == ViewMode::AlbumTracks) {
+  if (view_selector_->mode() == ViewMode::Genres) {
+    reload_genres();
+    if (!selected_genre_) status = genres_.size() == 1 ? tr("1 genre") : tr("%1 genres").arg(genres_.size());
+  }
+  if (view_selector_->mode() == ViewMode::Covers || view_selector_->mode() == ViewMode::AlbumTracks ||
+      (view_selector_->mode() == ViewMode::Genres && selected_genre_)) {
     reload_albums();
     const auto n = albums_.size();
     status = (n == 1 ? tr("1 album") : tr("%1 albums").arg(n)) + " · " + status;
@@ -1282,6 +1404,7 @@ void MainWindow::sync_playback() {
   const auto state = app_.engine.state();
   album_tracks_view_->set_playback(shown_track_, state);
   albums_grid_->set_playback(shown_track_, state);
+  genres_view_->albums_grid()->set_playback(shown_track_, state);
   if (const auto position = app_.engine.position()) now_playing_stage_->set_position(position->position, state);
   else now_playing_stage_->set_position(std::chrono::milliseconds{0}, state);
   transport_->set_state(state);

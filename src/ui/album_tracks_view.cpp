@@ -37,6 +37,7 @@ AlbumTracksView::AlbumTracksView(CoverCache& covers, TrackCache& tracks, TracksO
   setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
   viewport()->setMouseTracking(true);
   verticalScrollBar()->setSingleStep(kRow * 2);
+  connect(&covers_, &CoverCache::loaded, this, [this] { viewport()->update(); });
 }
 
 void AlbumTracksView::set_albums(std::vector<AlbumBlock> albums) {
@@ -132,14 +133,18 @@ void AlbumTracksView::paint_block(QPainter& p, int index) {
   // Cover.
   const QRect cover = cover_rect(b);
   p.fillRect(cover, t.raised);
-  const QPixmap pm = covers_.get(b.info.art, static_cast<int>(kCover * devicePixelRatioF()));
+  bool loading = false;
+  const QPixmap pm = covers_.request(b.info.art, static_cast<int>(kCover * devicePixelRatioF()), &loading);
   if (pm.isNull()) {
-    const int inset = kCover * 3 / 10;
-    paint_glyph(p, Glyph::Note, QRectF(cover).adjusted(inset, inset, -inset, -inset), t.faint);
+    if (!loading) {  // while loading, the empty tile: no "no cover" note that flashes up and vanishes
+      const int inset = kCover * 3 / 10;
+      paint_glyph(p, Glyph::Note, QRectF(cover).adjusted(inset, inset, -inset, -inset), t.faint);
+    }
   } else {
-    const QSizeF logical = QSizeF(pm.size()) / pm.devicePixelRatio();
-    p.drawPixmap(QRectF(cover.left() + (kCover - logical.width()) / 2, cover.top() + (kCover - logical.height()) / 2,
-                        logical.width(), logical.height()),
+    // Fitted into the square: while the right size loads, another size of the cover stands in.
+    const QSizeF fit = QSizeF(pm.size()).scaled(QSizeF(kCover, kCover), Qt::KeepAspectRatio);
+    p.setRenderHint(QPainter::SmoothPixmapTransform);
+    p.drawPixmap(QRectF(cover.left() + (kCover - fit.width()) / 2, cover.top() + (kCover - fit.height()) / 2, fit.width(), fit.height()),
                  pm, QRectF(pm.rect()));
   }
   if (sel_ == Pos{index, -1}) {

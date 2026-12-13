@@ -101,6 +101,7 @@ class TileGrid : public QAbstractScrollArea {
  protected:
   void paintEvent(QPaintEvent*) override;
   void resizeEvent(QResizeEvent*) override;
+  void showEvent(QShowEvent*) override;
   void mousePressEvent(QMouseEvent*) override;
   void mouseDoubleClickEvent(QMouseEvent*) override;
   void mouseMoveEvent(QMouseEvent*) override;
@@ -116,7 +117,7 @@ class TileGrid : public QAbstractScrollArea {
   int cell_w() const;
   int cell_h() const;
   void update_metrics();
-  QPixmap cover_pixmap(ArtId art, int logical_px);
+  QPixmap cover_pixmap(ArtId art, int logical_px, bool* loading);
   void paint_cover_overlay(QPainter& p, const QRect& cover, const TileItem& item, bool open);
   int grid_left() const;
   int row_count() const;

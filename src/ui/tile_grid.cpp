@@ -200,6 +200,7 @@ TileGrid::TileGrid(CoverCache& covers, DetailOf detail_of, QWidget* parent)
     resizing_ = false;
     viewport()->update();
   });
+  connect(&covers_, &CoverCache::loaded, this, [this] { viewport()->update(); });
 
   detail_ = new TileDetail(viewport());
   detail_->hide();
@@ -381,12 +382,14 @@ void TileGrid::paint_tile(QPainter& p, int index) {
   // Smooth scaling is costly per frame; while the grid is being resized, draw fast and repaint
   // smoothly once it settles.
   p.setRenderHint(QPainter::SmoothPixmapTransform, !resizing_);
-  const QPixmap pm = item.mosaic.size() >= 4 ? QPixmap() : cover_pixmap(item.art, cover_px_);
+  bool loading = false;
+  const QPixmap pm = item.mosaic.size() >= 4 ? QPixmap() : cover_pixmap(item.art, cover_px_, &loading);
   if (item.mosaic.size() >= 4) {
     const int half = cover_px_ / 2;
     for (int k = 0; k < 4; ++k) {
       const QRect cell_rect(cover.left() + (k % 2) * half, cover.top() + (k / 2) * half, half, half);
-      const QPixmap part = cover_pixmap(item.mosaic[static_cast<std::size_t>(k)], half);
+      bool part_loading = false;
+      const QPixmap part = cover_pixmap(item.mosaic[static_cast<std::size_t>(k)], half, &part_loading);
       if (part.isNull()) continue;
       // Crop to a square so every quarter is filled edge to edge.
       const QSizeF s = QSizeF(part.size());
@@ -394,8 +397,11 @@ void TileGrid::paint_tile(QPainter& p, int index) {
       p.drawPixmap(QRectF(cell_rect), part, QRectF((s.width() - side) / 2, (s.height() - side) / 2, side, side));
     }
   } else if (pm.isNull()) {
-    const int inset = cover_px_ * 3 / 10;
-    paint_glyph(p, Glyph::Note, QRectF(cover).adjusted(inset, inset, -inset, -inset), t.faint);
+    // Still loading: just the empty tile, so a note glyph doesn't flash up and then vanish.
+    if (!loading) {
+      const int inset = cover_px_ * 3 / 10;
+      paint_glyph(p, Glyph::Note, QRectF(cover).adjusted(inset, inset, -inset, -inset), t.faint);
+    }
   } else {
     // Fitted into the square (the pixmap comes in a size bucket); non-square art is centred.
     const qreal scale = static_cast<qreal>(cover_px_) / std::max(pm.width(), pm.height());
@@ -486,15 +492,25 @@ void TileGrid::paintEvent(QPaintEvent*) {
 
 void TileGrid::resizeEvent(QResizeEvent* e) {
   QAbstractScrollArea::resizeEvent(e);
-  resizing_ = true;
-  settle_.start();
+  // Only a resize the user is watching is worth drawing cheaply. The one that comes with the grid
+  // being shown (or laid out while hidden) is not a drag, and the cheap path looks pixelated.
+  if (isVisible()) {
+    resizing_ = true;
+    settle_.start();
+  }
   relayout();
+}
+
+void TileGrid::showEvent(QShowEvent* e) {
+  QAbstractScrollArea::showEvent(e);
+  resizing_ = false;
+  settle_.stop();
 }
 
 // Covers are fetched in a few fixed sizes and scaled when drawn. Compact covers change size with
 // every pixel of width, and asking the cache for each exact size would decode every visible
 // cover again on every frame of a resize.
-QPixmap TileGrid::cover_pixmap(ArtId art, int logical_px) {
+QPixmap TileGrid::cover_pixmap(ArtId art, int logical_px, bool* loading) {
   const int want = static_cast<int>(std::ceil(logical_px * devicePixelRatioF()));
   int bucket = 96;
   for (int b : {96, 128, 192, 256, 384, 512, 768, 1024}) {
@@ -504,8 +520,13 @@ QPixmap TileGrid::cover_pixmap(ArtId art, int logical_px) {
   const int size = std::max(bucket, want > 1024 ? want : 0);
   // Mid-drag, any size already in memory will do; the right one is loaded once it settles.
   if (resizing_)
-    if (QPixmap pm = covers_.cached_any(art, size); !pm.isNull()) return pm;
-  return covers_.get(art, size);
+    if (QPixmap pm = covers_.cached_any(art, size); !pm.isNull()) {
+      *loading = false;
+      return pm;
+    }
+  // Never decodes here: what isn't in memory yet loads in the background and the grid repaints
+  // when it arrives (meanwhile another size of the same cover, if any, stands in).
+  return covers_.request(art, size, loading);
 }
 
 void TileGrid::scrollContentsBy(int, int) {

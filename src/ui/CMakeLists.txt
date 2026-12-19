@@ -21,6 +21,7 @@ add_library(bh_ui STATIC
   lastfm_dialog.cpp
   lastfm_scrobbler.cpp
   lyrics_service.cpp
+  online_cover_service.cpp
   main_window.cpp
   nav_tree.cpp
   now_playing_panel.cpp

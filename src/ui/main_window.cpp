@@ -6,6 +6,10 @@
 #include <QCloseEvent>
 #include <QDesktopServices>
 #include <QDialog>
+#include <QBuffer>
+#include <QEventLoop>
+#include <QImageReader>
+#include <QProgressDialog>
 #include <QDir>
 #include <QStandardPaths>
 #include <QSaveFile>
@@ -1635,10 +1639,12 @@ void MainWindow::show_tile_menu(const std::vector<TrackId>& ids, int row, const 
   menu.addSeparator();
   auto* song_cover = one ? menu.addAction(tr("Choose Song Cover…")) : nullptr;
   auto* album_cover = menu.addAction(tr("Choose Album Cover…"));
+  auto* online_cover = menu.addAction(tr("Find Album Cover Online…"));
   menu.addSeparator();
   const auto lyrics = add_lyrics_actions(menu, picked_ids);
   auto* picked = menu.exec(global);
   if (!picked) return;  // dismissed (edit_song is null for a whole album, so it would match)
+  if (picked == online_cover) return find_cover_online(ids[0]);
   if (picked == song_cover) return choose_cover(picked_ids[0], false);
   if (picked == album_cover) return choose_cover(ids[0], true);
   if (picked == love) return set_loved(picked_ids, !all_loved);
@@ -1832,6 +1838,8 @@ void MainWindow::show_track_menu(const QPoint& pos) {
   auto* album_cover = menu.addAction(tr("Choose Album Cover…"));
   song_cover->setEnabled(ids.size() == 1);
   album_cover->setEnabled(ids.size() == 1);
+  auto* online_cover = menu.addAction(tr("Find Album Cover Online…"));
+  online_cover->setEnabled(ids.size() == 1);
   menu.addSeparator();
   const auto lyrics = add_lyrics_actions(menu, ids);
 
@@ -1841,6 +1849,7 @@ void MainWindow::show_track_menu(const QPoint& pos) {
   if (picked == love) return set_loved(ids, !all_loved);
   if (picked == song_cover) return choose_cover(ids[0], false);
   if (picked == album_cover) return choose_cover(ids[0], true);
+  if (picked == online_cover) return find_cover_online(ids[0]);
   handle_lyrics_action(picked, lyrics, ids);
   if (picked == play) {
     if (ids.size() == 1) play_row(idx.row());  // single track: play it within the whole list
@@ -1856,20 +1865,25 @@ void MainWindow::show_track_menu(const QPoint& pos) {
   else if (picked == fix_feat) fix_featured_artists_dialog(ids);
 }
 
+std::vector<Track> MainWindow::album_tracks(const Track& t) {
+  // Every song of the album, whatever the search or sidebar shows.
+  const AlbumKey album = album_key_of(t);
+  std::vector<Track> tracks;
+  db::TrackFilter f;
+  f.album_artist = album.album_artist;
+  f.album = album.album;
+  if (auto ids = db::Query(app_.db).tracks(f, {SortField::Album, false}))
+    for (TrackId id : *ids)
+      if (const Track* x = cache_.get(id)) tracks.push_back(*x);
+  if (tracks.empty()) tracks.push_back(t);
+  return tracks;
+}
+
 void MainWindow::choose_cover(TrackId track, bool whole_album) {
   const Track* t = cache_.get(track);
   if (!t) return;
   const AlbumKey album = album_key_of(*t);
-  std::vector<Track> tracks;
-  if (whole_album) {  // every song of the album, whatever the search or sidebar shows
-    db::TrackFilter f;
-    f.album_artist = album.album_artist;
-    f.album = album.album;
-    if (auto ids = db::Query(app_.db).tracks(f, {SortField::Album, false}))
-      for (TrackId id : *ids)
-        if (const Track* x = cache_.get(id)) tracks.push_back(*x);
-  }
-  if (tracks.empty()) tracks.push_back(*t);
+  std::vector<Track> tracks = whole_album ? album_tracks(*t) : std::vector<Track>{*t};
 
   db::CoverRepo choices(app_.db);
   const auto album_choice = choices.album_choice(album);
@@ -1927,6 +1941,159 @@ void MainWindow::choose_cover(TrackId track, bool whole_album) {
   stage_track_ = {};  // the stage reloads its cover only when the track changes
   reload_all();
   sync_playback();
+}
+
+void MainWindow::find_cover_online(TrackId track) {
+  const Track* t = cache_.get(track);
+  if (!t) return;
+  const AlbumKey album = album_key_of(*t);
+  if (album.album.empty()) {
+    QMessageBox::information(this, tr("Find Album Cover Online"), tr("This song has no album name to search for."));
+    return;
+  }
+  std::string artist = album.album_artist.empty() ? t->tags.artist_display() : album.album_artist;
+  const std::vector<Track> tracks = album_tracks(*t);
+  const QString title = qs(album.album);
+
+  QProgressDialog progress(tr("Looking for the cover of “%1”…").arg(title), tr("Cancel"), 0, 0, this);
+  progress.setWindowTitle(tr("Find Album Cover Online"));
+  progress.setWindowModality(Qt::WindowModal);
+  progress.setMinimumDuration(0);
+  QByteArray image;
+  QString found_title, error;
+  QEventLoop loop;
+  connect(&online_covers_, &OnlineCoverService::found, &loop, [&](const QByteArray& bytes, const QString& name) {
+    image = bytes;
+    found_title = name;
+    loop.quit();
+  });
+  connect(&online_covers_, &OnlineCoverService::failed, &loop, [&](const QString& message) {
+    error = message;
+    loop.quit();
+  });
+  connect(&progress, &QProgressDialog::canceled, &loop, [&] {
+    online_covers_.cancel();
+    loop.quit();
+  });
+  online_covers_.find(qs(artist), title);
+  loop.exec();
+  online_covers_.disconnect(&loop);
+  progress.close();
+  if (image.isEmpty()) {
+    if (!error.isEmpty()) QMessageBox::information(this, tr("Find Album Cover Online"), error);
+    return;
+  }
+
+  QImage decoded;
+  decoded.loadFromData(image);
+  if (decoded.isNull()) {
+    QMessageBox::warning(this, tr("Find Album Cover Online"), tr("The downloaded file isn't a usable image."));
+    return;
+  }
+
+  QDialog dialog(this);
+  dialog.setWindowTitle(tr("Find Album Cover Online"));
+  auto* layout = new QVBoxLayout(&dialog);
+  auto* picture = new QLabel(&dialog);
+  picture->setAlignment(Qt::AlignCenter);
+  picture->setPixmap(QPixmap::fromImage(decoded.scaled(360, 360, Qt::KeepAspectRatio, Qt::SmoothTransformation)));
+  layout->addWidget(picture);
+  auto* caption = new QLabel(tr("<b>%1</b><br>%2 × %3 · from MusicBrainz and the Cover Art Archive")
+                                 .arg(found_title.toHtmlEscaped()).arg(decoded.width()).arg(decoded.height()), &dialog);
+  caption->setAlignment(Qt::AlignCenter);
+  caption->setWordWrap(true);
+  layout->addWidget(caption);
+  auto* hint = new QLabel(tr("<b>Embed</b> writes the picture into the %n song(s) of this album (the files are modified). "
+                             "<b>Add as Option</b> only keeps it as one of the album's cover choices.", nullptr,
+                             static_cast<int>(tracks.size())), &dialog);
+  hint->setWordWrap(true);
+  layout->addWidget(hint);
+  auto* buttons = new QDialogButtonBox(&dialog);
+  auto* embed_button = buttons->addButton(tr("Embed in Songs"), QDialogButtonBox::AcceptRole);
+  auto* option_button = buttons->addButton(tr("Add as Option"), QDialogButtonBox::ActionRole);
+  buttons->addButton(QDialogButtonBox::Cancel);
+  layout->addWidget(buttons);
+  connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+  enum class Choice { None, Embed, Option } choice = Choice::None;
+  connect(embed_button, &QPushButton::clicked, &dialog, [&] { choice = Choice::Embed; dialog.accept(); });
+  connect(option_button, &QPushButton::clicked, &dialog, [&] { choice = Choice::Option; dialog.accept(); });
+  dialog.exec();
+  if (choice == Choice::None) return;
+
+  // JPEG and PNG go in as downloaded; anything else is re-encoded as JPEG.
+  QByteArray bytes = image;
+  QString mime = QStringLiteral("image/jpeg"), extension = QStringLiteral("jpg");
+  {
+    QBuffer buffer(&bytes);
+    buffer.open(QIODevice::ReadOnly);
+    const QByteArray format = QImageReader(&buffer).format();
+    if (format == "png") mime = QStringLiteral("image/png"), extension = QStringLiteral("png");
+    else if (format != "jpeg") {
+      bytes.clear();
+      QBuffer out(&bytes);
+      out.open(QIODevice::WriteOnly);
+      decoded.save(&out, "JPG", 92);
+    }
+  }
+
+  if (choice == Choice::Option) {
+    // Kept in the app's data folder (not a cache) because the album's choices point at the file.
+    const QString dir = from_path(app_.data_dir / "online-covers");
+    const QString name = qs(content_hash(std::vector<unsigned char>(bytes.begin(), bytes.end()))) + "." + extension;
+    const QString file = QDir(dir).filePath(name);
+    if (!QFileInfo::exists(file)) {
+      QSaveFile out(file);
+      if (!QDir().mkpath(dir) || !out.open(QIODevice::WriteOnly) || out.write(bytes) != bytes.size() || !out.commit()) {
+        QMessageBox::warning(this, tr("Find Album Cover Online"), tr("Couldn't save the picture to %1.").arg(dir));
+        return;
+      }
+    }
+    auto added = library::add_cover_image(app_.db, album, to_path(file));
+    if (!added) {
+      QMessageBox::warning(this, tr("Find Album Cover Online"), tr("Couldn't add the cover: %1").arg(qs(added.error().message)));
+      return;
+    }
+    statusBar()->showMessage(tr("Cover added to the choices of “%1”.").arg(title), 5000);
+    choose_cover(track, true);  // so it can be picked right away
+    return;
+  }
+
+  tags::CoverArt cover;
+  cover.data.assign(bytes.begin(), bytes.end());
+  cover.mime_type = mime.toStdString();
+  db::TrackRepo repo(app_.db);
+  auto art = db::ArtRepo(app_.db).get_or_create(content_hash(cover.data), "embedded:" + to_utf8(tracks.front().file.path));
+  if (!art) {
+    QMessageBox::critical(this, tr("Save failed"), tr("Could not register the artwork: %1").arg(qs(art.error().message)));
+    return;
+  }
+  const auto busy = tracks_in_playback();  // the playing song gets a whole new file, not a rewrite
+  db::CoverRepo choices(app_.db);
+  int saved = 0;
+  for (const Track& trk : tracks) {
+    TagData write = trk.tags;
+    write.has_embedded_art = true;
+    if (auto r = tags::write_tags(trk.file.path, write, cover, busy.contains(trk.id.value)); !r) {
+      QMessageBox::critical(this, tr("Save failed"), tr("Could not write the cover into %1: %2")
+                                                          .arg(from_path(trk.file.path.filename()), qs(r.error().message)));
+      break;
+    }
+    if (auto r = repo.update_tags(trk.id, write); !r) {
+      QMessageBox::critical(this, tr("Save failed"), tr("Could not update the library entry for %1: %2")
+                                                          .arg(from_path(trk.file.path.filename()), qs(r.error().message)));
+      break;
+    }
+    (void)repo.set_art(trk.id, *art);
+    (void)choices.set_track_choice(trk.id, ArtId{});  // the cover written into the files is what should show
+    ++saved;
+  }
+  (void)choices.set_album_choice(album, ArtId{});
+  cache_.invalidate();
+  covers_.clear();
+  stage_track_ = {};
+  reload_all();
+  sync_playback();
+  if (saved > 0) statusBar()->showMessage(tr("Cover embedded in %1 song(s).").arg(saved), 5000);
 }
 
 std::pair<QAction*, QAction*> MainWindow::add_lyrics_actions(QMenu& menu, const std::vector<TrackId>& ids) {

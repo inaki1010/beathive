@@ -56,6 +56,7 @@ An artist sidebar (F8) and filter browser (F7) narrow any view. Ctrl+F searches 
 ### Cover art
 - Uses embedded art or an image in the folder (`cover.jpg`, `Folder.jpg`, `Front.png`, `Album - Title.jpg`, and the parent folder for `CD1`/`CD2` layouts).
 - **Choose Album Cover… / Choose Song Cover…** (right-click) shows every candidate: scanned covers, every image in the music's folders, and images you add. Your pick survives rescans, a song's pick overrides its album's, and **Use Original** reverts. Music files are not modified.
+- **Find Album Cover Online…** (right-click an album) looks the album up on MusicBrainz, downloads its front cover from the Cover Art Archive, and shows it. Then either **Embed in Songs** (written into the music files) or **Add as Option** (kept as one of the album's cover choices). Only the album title and artist are sent, and only when you ask.
 
 ### Editing
 - **Edit song/album metadata…** (right-click): title, artists, album artist, composer, genre, year, track and disc numbers, comment, artwork. Writes to the files.

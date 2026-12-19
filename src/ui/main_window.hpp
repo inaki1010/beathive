@@ -29,6 +29,7 @@
 #include "ui/mpris_bridge.hpp"
 #endif
 #include "ui/lyrics_service.hpp"
+#include "ui/online_cover_service.hpp"
 #include "ui/nav_tree.hpp"
 #include "ui/now_playing_panel.hpp"
 #include "ui/now_playing_stage.hpp"
@@ -98,6 +99,10 @@ class MainWindow : public QMainWindow {
   void edit_metadata(const std::vector<TrackId>& ids, bool album);
   // Picks the cover shown for one song, or for its whole album.
   void choose_cover(TrackId track, bool whole_album);
+  // Looks the album's cover up online, then either writes it into the songs or adds it to the
+  // album's cover choices, as the user decides.
+  void find_cover_online(TrackId track);
+  std::vector<Track> album_tracks(const Track& t);
   // Previews and applies fix_featured_artists() to `ids` (empty = the whole library).
   void fix_featured_artists_dialog(std::vector<TrackId> ids);
   void lastfm_settings_dialog();
@@ -145,6 +150,7 @@ class MainWindow : public QMainWindow {
   LibraryService library_;
   LastFmScrobbler lastfm_;
   LyricsService lyrics_;
+  OnlineCoverService online_covers_;
   Updater updater_;
   QPushButton* update_button_ = nullptr;
 #ifdef BH_HAS_MPRIS

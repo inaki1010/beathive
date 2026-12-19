@@ -6,6 +6,7 @@
 #include <QJsonObject>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QTimer>
 #include <QUrl>
 #include <QUrlQuery>
 
@@ -29,6 +30,8 @@ QString lucene_quote(QString s) {
 }
 
 constexpr int kMaxHits = 5;
+// MusicBrainz answers 503 (or 429) when it is busy or a client is too quick; it clears within seconds.
+constexpr int kMaxRetries = 3;
 
 }  // namespace
 
@@ -37,6 +40,8 @@ OnlineCoverService::OnlineCoverService(QObject* parent) : QObject(parent) {}
 void OnlineCoverService::cancel() {
   busy_ = false;
   hits_.clear();
+  if (retry_) retry_->deleteLater();
+  retry_.clear();
   if (reply_) {
     reply_->disconnect(this);
     reply_->abort();
@@ -63,11 +68,29 @@ void OnlineCoverService::find(const QString& artist, const QString& album) {
   q.addQueryItem("fmt", "json");
   q.addQueryItem("limit", QString::number(kMaxHits));
   url.setQuery(q);
+  search(url, 0);
+}
+
+void OnlineCoverService::search(const QUrl& url, int attempt) {
   reply_ = network_.get(make_request(url));
-  connect(reply_.data(), &QNetworkReply::finished, this, [this, reply = reply_.data()] {
+  connect(reply_.data(), &QNetworkReply::finished, this, [this, url, attempt, reply = reply_.data()] {
     reply->deleteLater();
+    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    if ((status == 503 || status == 429) && attempt < kMaxRetries) {
+      reply_.clear();
+      retry_ = new QTimer(this);
+      retry_->setSingleShot(true);
+      connect(retry_.data(), &QTimer::timeout, this, [this, url, attempt] {
+        retry_->deleteLater();
+        search(url, attempt + 1);
+      });
+      retry_->start(1500 * (attempt + 1));
+      return;
+    }
     if (reply->error() != QNetworkReply::NoError)
-      return finish_failed(tr("Couldn't reach MusicBrainz: %1").arg(reply->errorString()));
+      return finish_failed(status == 503 || status == 429
+                               ? tr("MusicBrainz is busy right now. Try again in a minute.")
+                               : tr("Couldn't reach MusicBrainz: %1").arg(reply->errorString()));
     hits_.clear();
     const auto groups = QJsonDocument::fromJson(reply->readAll()).object().value("release-groups").toArray();
     for (const auto& value : groups) {

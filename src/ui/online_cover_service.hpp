@@ -8,6 +8,8 @@
 #include <QStringList>
 
 class QNetworkReply;
+class QTimer;
+class QUrl;
 
 namespace bh::ui {
 
@@ -29,6 +31,7 @@ class OnlineCoverService : public QObject {
   void failed(const QString& message);  // not emitted after cancel()
 
  private:
+  void search(const QUrl& url, int attempt);
   void try_next();
   void finish_failed(const QString& message);
 
@@ -37,6 +40,7 @@ class OnlineCoverService : public QObject {
   };
   QNetworkAccessManager network_;
   QPointer<QNetworkReply> reply_;
+  QPointer<QTimer> retry_;
   QList<Hit> hits_;
   bool busy_ = false;
 };

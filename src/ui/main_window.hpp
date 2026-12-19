@@ -149,6 +149,9 @@ class MainWindow : public QMainWindow {
   QPushButton* update_button_ = nullptr;
 #ifdef BH_HAS_MPRIS
   std::unique_ptr<MprisBridge> mpris_;
+  QString mpris_art_url(ArtId art);
+  ArtId mpris_art_id_;
+  QString mpris_art_url_;
 #endif
 
   NavTree* nav_;

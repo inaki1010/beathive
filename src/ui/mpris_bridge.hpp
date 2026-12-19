@@ -3,6 +3,7 @@
 #ifdef BH_HAS_MPRIS
 
 #include <QObject>
+#include <QString>
 #include <QVariantMap>
 
 #include <chrono>
@@ -30,7 +31,8 @@ class MprisBridge : public QObject {
   ~MprisBridge() override;
 
   void update(const Track* track, playback::PlayState state, std::chrono::milliseconds position,
-              std::chrono::milliseconds duration, double volume, bool shuffle, RepeatMode repeat);
+              std::chrono::milliseconds duration, double volume, bool shuffle, RepeatMode repeat,
+              const QString& art_url = {});
   void notify_seeked(std::chrono::milliseconds position);
 
  private:

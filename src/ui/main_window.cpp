@@ -7,6 +7,8 @@
 #include <QDesktopServices>
 #include <QDialog>
 #include <QDir>
+#include <QStandardPaths>
+#include <QSaveFile>
 #include <QDialogButtonBox>
 #include <QFileDialog>
 #include <QFile>
@@ -2218,10 +2220,32 @@ void MainWindow::sync_playback() {
     const auto position = app_.engine.position();
     mpris_->update(t, state, position ? position->position : std::chrono::milliseconds{0},
                    position ? position->duration : (t ? t->audio.duration : std::chrono::milliseconds{0}),
-                   slider_to_gain(transport_->volume_percent()), snap.shuffle, snap.repeat);
+                   slider_to_gain(transport_->volume_percent()), snap.shuffle, snap.repeat,
+                   mpris_art_url(t ? t->art : ArtId{}));
   }
 #endif
 }
+
+#ifdef BH_HAS_MPRIS
+// Media controls (and KDE Connect, which forwards them to a phone) want the cover as a file, so
+// write each cover once as a small JPEG in the cache folder and hand out its file:// URL.
+QString MainWindow::mpris_art_url(ArtId art) {
+  if (!art) return {};
+  if (art == mpris_art_id_) return mpris_art_url_;
+  mpris_art_id_ = art;
+  mpris_art_url_.clear();
+  const QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/mpris-covers";
+  const QString file = QDir(dir).filePath(QString::number(static_cast<qlonglong>(art.value)) + ".jpg");
+  if (!QFileInfo::exists(file)) {
+    const QPixmap pm = covers_.get(art, 512);
+    if (pm.isNull() || !QDir().mkpath(dir)) return {};
+    QSaveFile out(file);
+    if (!out.open(QIODevice::WriteOnly) || !pm.save(&out, "JPG", 90) || !out.commit()) return {};
+  }
+  mpris_art_url_ = QUrl::fromLocalFile(file).toString();
+  return mpris_art_url_;
+}
+#endif
 
 void MainWindow::on_tick() {
   auto pos = app_.engine.position();
@@ -2231,8 +2255,10 @@ void MainWindow::on_tick() {
 #ifdef BH_HAS_MPRIS
   if (mpris_) {
     const auto snap = app_.controller.snapshot();
-    mpris_->update(cache_.get(pos->item.id), app_.engine.state(), pos->position, pos->duration,
-                   slider_to_gain(transport_->volume_percent()), snap.shuffle, snap.repeat);
+    const Track* playing = cache_.get(pos->item.id);
+    mpris_->update(playing, app_.engine.state(), pos->position, pos->duration,
+                   slider_to_gain(transport_->volume_percent()), snap.shuffle, snap.repeat,
+                   mpris_art_url(playing ? playing->art : ArtId{}));
   }
 #endif
 

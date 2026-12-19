@@ -151,7 +151,8 @@ void MprisBridge::emit_properties_changed(const QString& interface, const QVaria
 }
 
 void MprisBridge::update(const Track* track, playback::PlayState state, std::chrono::milliseconds position,
-                         std::chrono::milliseconds duration, double volume, bool shuffle, RepeatMode repeat) {
+                         std::chrono::milliseconds duration, double volume, bool shuffle, RepeatMode repeat,
+                         const QString& art_url) {
   QVariantMap changed;
   const QString status = state == playback::PlayState::Playing ? QStringLiteral("Playing")
                        : state == playback::PlayState::Paused ? QStringLiteral("Paused")
@@ -175,6 +176,7 @@ void MprisBridge::update(const Track* track, playback::PlayState state, std::chr
       metadata.insert("xesam:albumArtist", album_artists);
     }
     if (track->tags.track_no) metadata.insert("xesam:trackNumber", *track->tags.track_no);
+    if (!art_url.isEmpty()) metadata.insert("mpris:artUrl", art_url);
     metadata.insert("xesam:url", QUrl::fromLocalFile(QString::fromStdString(to_utf8(track->file.path))).toString());
   } else {
     metadata.insert("mpris:trackid", QVariant::fromValue(QDBusObjectPath(QStringLiteral("/org/mpris/MediaPlayer2/TrackList/NoTrack"))));

@@ -2,6 +2,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <filesystem>
 #include <fstream>
+#include <random>
 
 namespace bh::testutil {
 
@@ -11,7 +12,7 @@ inline const std::filesystem::path kDataDir = BH_TEST_DATA_DIR;
 struct TempDir {
   std::filesystem::path path;
   explicit TempDir(const std::string& name) {
-    path = std::filesystem::temp_directory_path() / ("bh_test_" + name);
+    path = std::filesystem::temp_directory_path() / ("bh_test_" + name + "_" + std::to_string(std::random_device{}()));  // tests run in parallel
     std::filesystem::remove_all(path);
     std::filesystem::create_directories(path);
   }

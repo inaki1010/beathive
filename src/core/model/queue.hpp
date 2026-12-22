@@ -46,6 +46,13 @@ class PlayQueue {
   // Replaces the queue and starts at `start` (an index into `tracks`).
   void replace(const std::vector<TrackId>& tracks, std::size_t start = 0);
 
+  // Puts back a saved queue exactly as it was, without reshuffling. `original_order` (indices into
+  // `tracks`) is what turning shuffle off returns to; only used when `shuffle` is set.
+  void restore(const std::vector<TrackId>& tracks, std::optional<std::size_t> current, bool shuffle,
+               const std::vector<std::size_t>& original_order);
+  // For restore(): the unshuffled order as indices into entries(). Empty when not shuffled.
+  std::vector<std::size_t> original_order() const;
+
   // Advance after a track ends (`auto_advance`, honours RepeatMode::One) or on
   // a user "next" press (never repeats the same track). Returns the new
   // current entry, or nullopt when the queue is finished.

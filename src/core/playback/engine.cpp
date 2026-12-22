@@ -1,7 +1,9 @@
 #include "core/playback/engine.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
+#include <numbers>
 
 namespace bh::playback {
 
@@ -42,13 +44,13 @@ void Engine::set_state_locked(PlayState s) {
   if (state_.exchange(s) != s) events_.push_back({EngineEvent::Type::StateChanged, {}, s});
 }
 
-void Engine::play(PlayItem item, std::chrono::milliseconds start) {
+void Engine::play(PlayItem item, std::chrono::milliseconds start, bool paused) {
   {
     std::lock_guard lk(mu_);
     commands_.push_back({Command::Type::Play, std::move(item), start, {}});
     next_.reset();
-    paused_ = false;
-    set_state_locked(PlayState::Playing);
+    paused_ = paused;
+    set_state_locked(paused ? PlayState::Paused : PlayState::Playing);
   }
   cv_.notify_all();
 }
@@ -100,6 +102,9 @@ void Engine::seek(std::chrono::milliseconds position) {
 
 void Engine::set_volume(float v) { volume_ = std::clamp(v, 0.0f, 1.0f); }
 void Engine::set_muted(bool m) { muted_ = m; }
+void Engine::set_crossfade(std::chrono::milliseconds length) {
+  crossfade_ms_ = std::clamp<std::int64_t>(length.count(), 0, 12'000);
+}
 
 void Engine::set_equalizer(bool enabled, const std::array<float, Equalizer::kBands>& gains_db, float preamp_db) {
   for (std::size_t b = 0; b < gains_db.size(); ++b) eq_gains_[b].store(gains_db[b], std::memory_order_relaxed);
@@ -263,6 +268,9 @@ void Engine::handle(Command& c) {
         ring_.reset();
       }
       decoder_.reset();
+      held_.clear();
+      held_at_ = 0;
+      outgoing_.clear();
       {
         std::lock_guard lk(mu_);
         segments_.clear();
@@ -315,9 +323,62 @@ void Engine::flush_output() {
     played_.fetch_add(dropped / static_cast<std::size_t>(format_.channels));
     busy_.clear(std::memory_order_release);
   }
+  held_.clear();
+  held_at_ = 0;
+  outgoing_.clear();
   std::lock_guard lk(mu_);
   segments_.clear();
   written_ = played_.load();
+}
+
+// ---- crossfade ----
+
+std::size_t Engine::crossfade_frames() const {
+  return static_cast<std::size_t>(crossfade_ms_.load()) * static_cast<std::size_t>(format_.sample_rate) / 1000;
+}
+
+std::size_t Engine::held_frames() const {
+  return format_.channels > 0 ? (held_.size() - held_at_) / static_cast<std::size_t>(format_.channels) : 0;
+}
+
+// Passes held-back audio on to the ring. A crossfade's worth stays behind while the item is still
+// decoding, unless the ring is running low (right after a start or seek, before any has built up).
+bool Engine::release_held() {
+  const auto ch = static_cast<std::size_t>(format_.channels);
+  const std::size_t have = held_frames();
+  if (have == 0 || ring_->write_available() < kChunkFrames * ch) return false;
+  const bool low = ring_->read_available() < ring_->write_available();
+  const std::size_t keep = decoder_ && !low ? crossfade_frames() : 0;
+  if (have <= keep) return false;
+  const std::size_t n = std::min(kChunkFrames, have - keep);
+  ring_->write(held_.data() + held_at_, n * ch);
+  written_ += n;
+  held_at_ += n * ch;
+  if (held_at_ == held_.size()) {
+    held_.clear();
+    held_at_ = 0;
+  } else if (held_at_ > held_.size() / 2) {
+    held_.erase(held_.begin(), held_.begin() + static_cast<std::ptrdiff_t>(held_at_));
+    held_at_ = 0;
+  }
+  return true;
+}
+
+// The previous item has been decoded to its end; take its tail back out of the held audio so it
+// can be mixed under the start of `item`. Without a tail to use this does nothing: a gapless join.
+void Engine::begin_crossfade(const PlayItem& item, std::chrono::milliseconds duration) {
+  outgoing_.clear();
+  outgoing_at_ = 0;
+  if (item.group != 0 && item.group == decoder_group_) return;
+  const auto rate = static_cast<std::size_t>(format_.sample_rate);
+  const auto half = static_cast<std::size_t>(std::max<std::int64_t>(0, duration.count())) * rate / 2000;  // short items still get heard
+  const std::size_t n = std::min({crossfade_frames(), held_frames(), half});
+  if (n < rate / 20) return;
+  const auto from = held_.end() - static_cast<std::ptrdiff_t>(n * static_cast<std::size_t>(format_.channels));
+  outgoing_.assign(from, held_.end());
+  held_.erase(from, held_.end());
+  std::lock_guard lk(mu_);
+  if (!segments_.empty()) segments_.back().end = decoded_end();
 }
 
 void Engine::begin_item(const PlayItem& item, std::chrono::milliseconds start, bool announce) {
@@ -338,6 +399,7 @@ void Engine::begin_item(const PlayItem& item, std::chrono::milliseconds start, b
   }
   decoder_ = std::move(*dec);
   decoder_gain_ = item.gain;
+  decoder_group_ = item.group;
   need_next_sent_ = false;
   if (start.count() > 0) (void)decoder_->seek(start);  // on failure we simply start from 0
 
@@ -360,8 +422,10 @@ bool Engine::open_next() {
   }
   decoder_ = std::move(*dec);
   decoder_gain_ = item.gain;
+  begin_crossfade(item, decoder_->duration());
+  decoder_group_ = item.group;
   std::lock_guard lk(mu_);
-  segments_.push_back({item, written_, std::nullopt, decoder_->duration(), 0ms, true});
+  segments_.push_back({item, decoded_end(), std::nullopt, decoder_->duration(), 0ms, true});
   return true;
 }
 
@@ -369,13 +433,17 @@ bool Engine::open_next() {
 bool Engine::produce() {
   if (state_ == PlayState::Stopped || !output_open_) return false;
 
+  if (decoder_ && release_held()) return true;
   if (!decoder_) {
     {
       // Decode at most one item ahead of the one being heard. This keeps events in order
       // even for items shorter than the buffer: NeedNext for item N+2 can't fire before
       // TrackStarted for item N+1 has been delivered.
-      std::lock_guard lk(mu_);
-      if (segments_.size() >= 2) return false;
+      std::unique_lock lk(mu_);
+      if (segments_.size() >= 2) {
+        lk.unlock();
+        return release_held();
+      }
     }
     if (open_next()) {
       need_next_sent_ = false;
@@ -385,23 +453,39 @@ bool Engine::produce() {
       need_next_sent_ = true;
       std::lock_guard lk(mu_);
       events_.push_back({EngineEvent::Type::NeedNext, {}});
+      return false;  // the answer usually comes at once, while there is still a tail to crossfade
     }
-    return false;
+    return release_held();
   }
 
   const auto ch = static_cast<std::size_t>(format_.channels);
-  if (ring_->write_available() < kChunkFrames * ch) return false;
+  const bool hold = crossfade_frames() > 0 || held_frames() > 0;
+  if (hold ? held_frames() >= crossfade_frames() + kChunkFrames : ring_->write_available() < kChunkFrames * ch) return false;
 
   const std::size_t n = decoder_->read(chunk_.data(), kChunkFrames);
   if (decoder_gain_ != 1.0f)
     for (std::size_t i = 0; i < n * ch; ++i) chunk_[i] *= decoder_gain_;
-  ring_->write(chunk_.data(), n * ch);
-  written_ += n;
+  if (!outgoing_.empty()) {  // equal-power, so the loudness doesn't dip halfway
+    const std::size_t total = outgoing_.size() / ch;
+    for (std::size_t i = 0; i < n && outgoing_at_ < total; ++i, ++outgoing_at_) {
+      const float t = (static_cast<float>(outgoing_at_) + 0.5f) / static_cast<float>(total) * std::numbers::pi_v<float> / 2;
+      const float in = std::sin(t), out = std::cos(t);
+      for (std::size_t c = 0; c < ch; ++c)
+        chunk_[i * ch + c] = chunk_[i * ch + c] * in + outgoing_[outgoing_at_ * ch + c] * out;
+    }
+    if (outgoing_at_ >= total) outgoing_.clear();
+  }
+  if (hold) {
+    held_.insert(held_.end(), chunk_.begin(), chunk_.begin() + static_cast<std::ptrdiff_t>(n * ch));
+  } else {
+    ring_->write(chunk_.data(), n * ch);
+    written_ += n;
+  }
 
   if (n < kChunkFrames) {  // end of this item
     {
       std::lock_guard lk(mu_);
-      if (!segments_.empty()) segments_.back().end = written_;
+      if (!segments_.empty()) segments_.back().end = decoded_end();
     }
     decoder_.reset();
     need_next_sent_ = false;

@@ -1,6 +1,10 @@
 #include "core/db/query.hpp"
 
+#include "core/util/text.hpp"
+
+#include <algorithm>
 #include <cctype>
+#include <unordered_set>
 
 namespace bh::db {
 
@@ -300,7 +304,7 @@ Result<std::vector<AlbumSummary>> Query::albums(const TrackFilter& flt) {
   BH_TRY(for_each_row(db_,
       "SELECT t.album_artist_key, t.album, COUNT(*), MIN(t.year), SUM(t.duration_ms), "
       "COALESCE((SELECT a.art_id FROM album_cover a WHERE a.album_artist_key = t.album_artist_key AND a.album = t.album), "
-      "MIN(t.art_id)), MAX(t.date_added), SUM(t.play_count) "
+      "MIN(t.art_id)), MAX(t.date_added), SUM(t.play_count), MAX(t.last_played), SUM(t.loved) "
       "FROM track t WHERE " + w.sql +
           " GROUP BY t.album_artist_key COLLATE NOCASE, t.album COLLATE NOCASE "
           "ORDER BY t.album_artist_key COLLATE NOCASE, t.album COLLATE NOCASE",
@@ -313,8 +317,89 @@ Result<std::vector<AlbumSummary>> Query::albums(const TrackFilter& flt) {
         a.art = ArtId{s.is_null(5) ? 0 : s.i64(5)};
         a.added_unix = s.is_null(6) ? 0 : s.i64(6);
         a.plays = s.is_null(7) ? 0 : s.i64(7);
+        a.last_played_unix = s.is_null(8) ? 0 : s.i64(8);
+        a.loved = s.i32(9);
         out.push_back(std::move(a));
       }));
+  return out;
+}
+
+namespace {
+// The cover an album shows: the user's choice, else the one scanned.
+constexpr const char* kAlbumArt =
+    "COALESCE((SELECT c.art_id FROM album_cover c WHERE c.album_artist_key = t.album_artist_key AND c.album = t.album), t.art_id)";
+}  // namespace
+
+Result<std::vector<GenreOverview>> Query::genre_overview(const TrackFilter& flt) {
+  auto w = where_for(flt, std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now()));
+  std::vector<GenreOverview> out;
+  BH_TRY(for_each_row(db_,
+      std::string("SELECT g.name, COUNT(*) AS n, MIN(") + kAlbumArt + ") FROM track t JOIN track_genre g ON g.track_id = t.id WHERE " +
+          w.sql + " GROUP BY g.name COLLATE NOCASE, t.album_artist_key COLLATE NOCASE, t.album COLLATE NOCASE "
+                  "ORDER BY g.name COLLATE NOCASE, n DESC",
+      w.params, [&](Statement& s) {
+        std::string name = s.text(0);
+        if (out.empty() || !text::equals_ci(out.back().name, name)) out.push_back({std::move(name), 0, 0, {}});
+        else if (name < out.back().name) out.back().name = std::move(name);  // one spelling, as genres() picks it
+        auto& g = out.back();
+        g.track_count += s.i32(1);
+        ++g.album_count;
+        if (s.is_null(2) || g.art.size() >= 4) return;
+        if (const ArtId art{s.i64(2)}; std::ranges::find(g.art, art) == g.art.end()) g.art.push_back(art);
+      }));
+  return out;
+}
+
+Result<std::map<std::string, ArtId>> Query::artist_art(const TrackFilter& flt) {
+  auto w = where_for(flt, std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now()));
+  std::map<std::string, ArtId> out;
+  BH_TRY(for_each_row(db_,
+      // With a lone MIN(), SQLite takes the other columns from the row that has the minimum.
+      std::string("SELECT name, art, MIN(sort) FROM (SELECT a.name AS name, ") + kAlbumArt +
+          " AS art, lower(t.album_artist_key || char(31) || t.album) AS sort "
+          "FROM track t JOIN track_artist a ON a.track_id = t.id WHERE " + w.sql +
+          ") WHERE art IS NOT NULL GROUP BY name COLLATE NOCASE",
+      w.params, [&](Statement& s) { out.emplace(text::to_lower(s.text(0)), ArtId{s.i64(1)}); }));
+  return out;
+}
+
+Result<std::vector<TrackId>> Query::similar(TrackId seed, const std::vector<TrackId>& exclude, int count, Timestamp now) {
+  if (count <= 0) return std::vector<TrackId>{};
+  const std::string sql =
+      "WITH seed AS (SELECT * FROM track WHERE id = ?1), "
+      "genre AS (SELECT g.track_id AS id, COUNT(*) AS n FROM track_genre g "
+      "  WHERE g.name IN (SELECT name FROM track_genre WHERE track_id = ?1) GROUP BY g.track_id), "
+      "artist AS (SELECT a.track_id AS id, COUNT(*) AS n FROM track_artist a "
+      "  WHERE a.name IN (SELECT name FROM track_artist WHERE track_id = ?1) GROUP BY a.track_id) "
+      "SELECT t.id, lower(t.album_artist_key), "
+      "  MIN(COALESCE(genre.n, 0), 3) * 3.0 + MIN(COALESCE(artist.n, 0), 1) * 3.0 "
+      "  + CASE WHEN t.year IS NOT NULL AND ABS(t.year - (SELECT year FROM seed)) <= 5 THEN 1.0 ELSE 0.0 END "
+      "  + t.loved * 1.5 + t.rating * 0.3 "
+      "  - CASE WHEN t.last_played > ?2 - 86400 THEN 4.0 WHEN t.last_played > ?2 - 604800 THEN 1.5 ELSE 0.0 END "
+      "  + (ABS(RANDOM()) % 1000) / 250.0 AS score "
+      "FROM track t LEFT JOIN genre ON genre.id = t.id LEFT JOIN artist ON artist.id = t.id "
+      "WHERE t.missing = 0 AND t.id <> ?1 ORDER BY (genre.n IS NOT NULL OR artist.n IS NOT NULL) DESC, score DESC LIMIT ?3";
+  std::unordered_set<std::int64_t> skip;
+  for (auto id : exclude) skip.insert(id.value);
+  std::vector<std::pair<TrackId, std::string>> pool;
+  BH_TRY(for_each_row(db_, sql,
+      {seed.value, static_cast<std::int64_t>(now.time_since_epoch().count()),
+       static_cast<std::int64_t>(skip.size()) + static_cast<std::int64_t>(count) * 12},
+      [&](Statement& s) {
+        if (!skip.contains(s.i64(0))) pool.emplace_back(TrackId{s.i64(0)}, s.text(1));
+      }));
+  // Best first, but at most a few per artist until everyone else is used up.
+  std::vector<TrackId> out;
+  const int per_artist = std::max(1, count / 4);
+  std::map<std::string, int> used;
+  std::vector<bool> taken(pool.size(), false);
+  for (const bool strict : {true, false})
+    for (std::size_t i = 0; i < pool.size() && out.size() < static_cast<std::size_t>(count); ++i) {
+      if (taken[i] || (strict && used[pool[i].second] >= per_artist)) continue;
+      taken[i] = true;
+      ++used[pool[i].second];
+      out.push_back(pool[i].first);
+    }
   return out;
 }
 

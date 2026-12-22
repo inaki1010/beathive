@@ -1,4 +1,5 @@
 #pragma once
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -48,6 +49,13 @@ struct GenreCount {
   int track_count;
 };
 
+struct GenreOverview {
+  std::string name;
+  int track_count = 0;
+  int album_count = 0;
+  std::vector<ArtId> art;  // distinct covers, from its biggest albums first (at most 4)
+};
+
 struct TrackSummary {
   std::int64_t track_count = 0;
   std::chrono::milliseconds total_duration{0};
@@ -70,6 +78,16 @@ class Query {
   // track artist where a song has no album artist. People who only ever feature are not in it.
   Result<std::set<std::string>> album_artist_names();
   Result<std::vector<AlbumSummary>> albums(const TrackFilter& f);
+  // genres() with what a genre tile shows, in one pass.
+  Result<std::vector<GenreOverview>> genre_overview(const TrackFilter& f);
+  // A cover to stand for each artist (keyed by lower-cased name): their first album that has one.
+  Result<std::map<std::string, ArtId>> artist_art(const TrackFilter& f);
+  // Songs that go well after `seed`: they share its genres or artists, and hearts, ratings and a
+  // nearby year help while a recent play counts against. Partly random, and no artist dominates.
+  // Tops up with other songs when the library has too few that are related.
+  Result<std::vector<TrackId>> similar(TrackId seed, const std::vector<TrackId>& exclude, int count,
+                                       Timestamp now = std::chrono::floor<std::chrono::seconds>(
+                                           std::chrono::system_clock::now()));
   Result<std::vector<int>> years(const TrackFilter& f);  // descending
 
   Result<TrackSummary> summary(const TrackFilter& f, Timestamp now = std::chrono::floor<std::chrono::seconds>(

@@ -42,12 +42,18 @@ std::optional<PlayItem> PlaybackController::make_item_locked(const QueueEntry& e
     if (why) *why = {ErrorCode::NotFound, "track is no longer in the library"};
     return std::nullopt;
   }
-  return PlayItem{e.track, std::move(*path), e.entry_id, gain_ ? gain_(e.track) : 1.0f};
+  return PlayItem{e.track, std::move(*path), e.entry_id, gain_ ? gain_(e.track) : 1.0f,
+                  group_ ? group_(e.track) : 0};
 }
 
 void PlaybackController::set_gain_resolver(std::function<float(TrackId)> gain) {
   std::lock_guard lk(mu_);
   gain_ = std::move(gain);
+}
+
+void PlaybackController::set_group_resolver(std::function<std::uint64_t(TrackId)> group) {
+  std::lock_guard lk(mu_);
+  group_ = std::move(group);
 }
 
 void PlaybackController::refresh_next() {
@@ -82,6 +88,10 @@ bool PlaybackController::play_cursor_locked() {
 }
 
 void PlaybackController::refresh_next_locked() {
+  if (stop_after_) {
+    engine_.set_next(std::nullopt);
+    return;
+  }
   // Entries that can no longer be resolved are dropped from the queue so playback never stalls on them.
   while (auto n = queue_.peek_next()) {
     Error why{ErrorCode::NotFound, {}};
@@ -127,6 +137,13 @@ void PlaybackController::on_event(const EngineEvent& e) {
       break;
 
     case EngineEvent::Type::PlaybackFinished:
+      if (stop_after_) {
+        stop_after_ = false;
+        queue_.next(true);  // so play carries on from the next track
+        now_tag_ = 0;
+        if (on_changed_) deferred_.push_back(on_changed_);
+        break;
+      }
       // Normally the queue is exhausted. If a next entry exists (we were too late), carry on.
       if (queue_.peek_next()) {
         queue_.next(true);
@@ -260,6 +277,7 @@ void PlaybackController::toggle_pause() {
 void PlaybackController::stop() {
   Scope s(*this);
   engine_.stop();
+  stop_after_ = false;
   now_tag_ = 0;
   if (on_changed_) deferred_.push_back(on_changed_);
 }
@@ -278,6 +296,56 @@ void PlaybackController::set_repeat(RepeatMode mode) {
   if (on_changed_) deferred_.push_back(on_changed_);
 }
 
+void PlaybackController::set_stop_after_current(bool on) {
+  Scope s(*this);
+  on = on && now_tag_ != 0;
+  if (stop_after_ == on) return;
+  stop_after_ = on;
+  if (now_tag_) refresh_next_locked();
+  if (on_changed_) deferred_.push_back(on_changed_);
+}
+
+SavedQueue PlaybackController::save() const {
+  std::lock_guard lk(mu_);
+  SavedQueue s;
+  for (const auto& e : queue_.entries()) s.tracks.push_back(e.track);
+  s.current = queue_.current_index();
+  s.original_order = queue_.original_order();
+  s.repeat = queue_.repeat();
+  s.shuffle = queue_.shuffle();
+  if (now_tag_)
+    if (auto pos = engine_.position()) s.position = pos->position;
+  return s;
+}
+
+void PlaybackController::restore(const SavedQueue& saved) {
+  Scope s(*this);
+  // Songs that have left the library since are dropped here rather than reported as skipped.
+  std::vector<TrackId> tracks;
+  std::vector<std::optional<std::size_t>> moved(saved.tracks.size());
+  for (std::size_t i = 0; i < saved.tracks.size(); ++i)
+    if (resolver_(saved.tracks[i])) {
+      moved[i] = tracks.size();
+      tracks.push_back(saved.tracks[i]);
+    }
+  auto place = [&](std::size_t i) { return i < moved.size() ? moved[i] : std::nullopt; };
+  std::vector<std::size_t> order;
+  for (auto i : saved.original_order)
+    if (auto p = place(i)) order.push_back(*p);
+  const auto current = saved.current ? place(*saved.current) : std::nullopt;
+  queue_.set_repeat(saved.repeat);
+  queue_.restore(tracks, current, saved.shuffle, order);
+  engine_.stop();
+  now_tag_ = 0;
+  if (auto cur = queue_.current())
+    if (auto item = make_item_locked(*cur, nullptr)) {
+      now_tag_ = cur->entry_id;
+      engine_.play(std::move(*item), saved.position, /*paused=*/true);
+      refresh_next_locked();
+    }
+  if (on_changed_) deferred_.push_back(on_changed_);
+}
+
 QueueSnapshot PlaybackController::snapshot() const {
   std::lock_guard lk(mu_);
   QueueSnapshot q;
@@ -285,6 +353,7 @@ QueueSnapshot PlaybackController::snapshot() const {
   if (now_tag_) q.now_playing = now_tag_;
   q.repeat = queue_.repeat();
   q.shuffle = queue_.shuffle();
+  q.stop_after_current = stop_after_;
   return q;
 }
 

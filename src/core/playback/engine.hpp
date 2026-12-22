@@ -25,6 +25,8 @@ struct PlayItem {
   std::filesystem::path path;
   std::uint64_t tag = 0;  // opaque to the engine, echoed in events (the controller uses the queue entry id)
   float gain = 1.0f;      // linear gain applied while decoding (ReplayGain)
+  // Items of the same non-zero group (an album) are always joined gaplessly, never crossfaded.
+  std::uint64_t group = 0;
 };
 
 enum class PlayState { Stopped, Playing, Paused };
@@ -75,7 +77,8 @@ class Engine {
   // Must not be called from inside a handler.
   void set_event_handler(std::function<void(const EngineEvent&)> handler);
 
-  void play(PlayItem item, std::chrono::milliseconds start = std::chrono::milliseconds{0});
+  // With `paused`, the item is loaded at `start` but stays silent until resume().
+  void play(PlayItem item, std::chrono::milliseconds start = std::chrono::milliseconds{0}, bool paused = false);
   void set_next(std::optional<PlayItem> item);
   void pause();
   void resume();
@@ -84,6 +87,9 @@ class Engine {
 
   void set_volume(float linear);  // 0..1
   void set_muted(bool muted);
+  // Overlap between one item and the next (0 = off: a gapless join). Applies to automatic
+  // advances between items of different groups. The next item counts as started when it fades in.
+  void set_crossfade(std::chrono::milliseconds length);
   // Takes effect within one device buffer.
   void set_equalizer(bool enabled, const std::array<float, Equalizer::kBands>& gains_db, float preamp_db);
   void set_output_device(std::string device_id);  // "" = default; playback continues on the new device
@@ -122,6 +128,11 @@ class Engine {
   bool ensure_output();
   void begin_item(const PlayItem& item, std::chrono::milliseconds start, bool announce);
   void flush_output();
+  std::size_t crossfade_frames() const;
+  std::size_t held_frames() const;
+  std::uint64_t decoded_end() const { return written_ + held_frames(); }
+  bool release_held();
+  void begin_crossfade(const PlayItem& item, std::chrono::milliseconds duration);
   void fail(const Error& e, const PlayItem& item);
   void set_state_locked(PlayState s);  // mu_ held
   void check_boundaries();
@@ -149,6 +160,7 @@ class Engine {
   std::atomic<bool> paused_{false};
   std::atomic<bool> muted_{false};
   std::atomic<float> volume_{1.0f};
+  std::atomic<std::int64_t> crossfade_ms_{0};
   std::atomic<std::uint64_t> played_{0};   // frames consumed by the device (incl. discarded)
   std::atomic_flag busy_ = ATOMIC_FLAG_INIT;  // held by the callback, or by flush_output()
   std::unique_ptr<SpscRing> ring_;
@@ -171,6 +183,13 @@ class Engine {
   float decoder_gain_ = 1.0f;
   std::uint64_t written_ = 0;  // frames pushed into the ring
   std::vector<float> chunk_;
+  // Crossfading needs the end of an item before the device gets to it, so with it on, decoded
+  // audio waits here (from held_at_) on its way to the ring.
+  std::vector<float> held_;
+  std::size_t held_at_ = 0;
+  std::vector<float> outgoing_;  // the previous item's tail, being mixed under the current one
+  std::size_t outgoing_at_ = 0;
+  std::uint64_t decoder_group_ = 0;
   bool output_open_ = false;
   bool need_next_sent_ = false;  // NeedNext already raised for the current gap
 

@@ -24,6 +24,7 @@ add_library(bh_core STATIC
   db/rules_json.cpp
   db/schema.cpp
   db/sqlite.cpp
+  db/stats.cpp
   db/track_repo.cpp
   library/cover_choices.cpp
   library/cover_finder.cpp

@@ -308,3 +308,75 @@ TEST_CASE("recent_samples exposes the last rendered audio, before volume, for vi
   CHECK(scope.back() == audio.back() * 4.0f);  // the output is at a quarter volume, the scope is not
   for (std::size_t i = 0; i < scope.size(); ++i) REQUIRE(scope[i] == scope.back() - static_cast<float>(scope.size() - 1 - i));
 }
+
+TEST_CASE("crossfade overlaps the end of one track with the start of the next") {
+  Rig r;
+  r.engine->set_crossfade(100ms);  // 4800 frames
+  r.engine->play(synth(1, 48000, 0));
+  r.engine->set_next(synth(2, 48000, 1000000));
+  auto audio = left(r.play_to_end());
+
+  constexpr std::size_t kFade = 4800, kJoin = 48000 - kFade;
+  // One fade shorter than playing both in full, and untouched outside the overlap.
+  std::size_t end = audio.size();
+  while (end > 0 && audio[end - 1] == 0.0f) --end;
+  CHECK(end == 2 * 48000 - kFade);
+  for (std::size_t i = 0; i < kJoin; ++i) REQUIRE(audio[i] == static_cast<float>(i));
+  for (std::size_t i = kFade; i < 48000; ++i) REQUIRE(audio[kJoin + i] == 1000000.f + static_cast<float>(i));
+  // Halfway through, both are at equal-power gain.
+  const auto mid = static_cast<double>(audio[kJoin + kFade / 2]);
+  const double expected = (kJoin + kFade / 2.0) * std::sqrt(0.5) + (1000000.0 + kFade / 2.0) * std::sqrt(0.5);
+  CHECK(std::abs(mid - expected) < expected * 0.001);
+
+  using P = std::pair<T, std::int64_t>;
+  CHECK(r.log.track_events() == std::vector<P>{{T::TrackStarted, 1}, {T::TrackFinished, 1}, {T::TrackStarted, 2},
+                                               {T::TrackFinished, 2}, {T::PlaybackFinished, 0}});
+}
+
+TEST_CASE("crossfade leaves tracks of one album joined gaplessly") {
+  Rig r;
+  r.engine->set_crossfade(100ms);
+  auto a = synth(1, 20000, 0), b = synth(2, 20000, 100000);
+  a.group = b.group = 7;
+  r.engine->play(a);
+  r.engine->set_next(b);
+  auto audio = left(r.play_to_end());
+  for (std::size_t i = 0; i < 20000; ++i) REQUIRE(audio[i] == static_cast<float>(i));
+  for (std::size_t i = 0; i < 20000; ++i) REQUIRE(audio[20000 + i] == 100000.f + static_cast<float>(i));
+}
+
+TEST_CASE("crossfade with nothing to follow plays the track out in full") {
+  Rig r;
+  r.engine->set_crossfade(5000ms);  // longer than the track
+  r.engine->play(synth(1, 30000, 0));
+  auto audio = left(r.play_to_end());
+  REQUIRE(audio.size() >= 30000);
+  for (std::size_t i = 0; i < 30000; ++i) REQUIRE(audio[i] == static_cast<float>(i));
+}
+
+TEST_CASE("seeking during a crossfaded queue still hands over to the next track once") {
+  Rig r;
+  r.engine->set_crossfade(200ms);
+  r.engine->play(synth(1, 96000, 0));
+  r.engine->set_next(synth(2, 48000, 1000000));
+  REQUIRE(wait_for([&] { return r.engine->buffered_frames() > 4800; }));
+  r.engine->seek(1000ms);
+  r.play_to_end();
+  CHECK(r.log.count(T::PlaybackFinished) == 1);
+  int second = 0;
+  for (auto& [type, id] : r.log.track_events()) second += type == T::TrackStarted && id == 2;
+  CHECK(second == 1);
+}
+
+TEST_CASE("a track can be loaded paused at a position and stays silent until resumed") {
+  Rig r;
+  r.engine->play(synth(1, 96000, 1000), 500ms, /*paused=*/true);
+  REQUIRE(wait_for([&] { return r.engine->buffered_frames() > 0; }));
+  CHECK(r.engine->state() == PlayState::Paused);
+  for (float v : r.out->pull(2000)) REQUIRE(v == 0.0f);
+  REQUIRE(r.engine->position());
+  CHECK(r.engine->position()->position == 500ms);
+  r.engine->resume();
+  r.out->pull(480);  // fades in over the first buffer
+  CHECK(left(r.out->pull(10))[0] == 1000.f + 24000.f + 480.f);
+}

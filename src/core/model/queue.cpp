@@ -1,6 +1,7 @@
 #include "core/model/queue.hpp"
 
 #include <algorithm>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace bh {
@@ -137,6 +138,33 @@ void PlayQueue::replace(const std::vector<TrackId>& tracks, std::size_t start) {
     for (const auto& e : entries_) unshuffled_.push_back(e.entry_id);
     shuffle_after_current();
   }
+}
+
+void PlayQueue::restore(const std::vector<TrackId>& tracks, std::optional<std::size_t> current, bool shuffle,
+                        const std::vector<std::size_t>& original_order) {
+  clear();
+  shuffle_ = shuffle;
+  for (auto t : tracks) entries_.push_back(make(t));
+  if (current && *current < entries_.size()) current_ = *current;
+  if (!shuffle_) return;
+  std::vector<bool> placed(entries_.size(), false);
+  for (auto i : original_order)
+    if (i < entries_.size() && !placed[i]) {
+      placed[i] = true;
+      unshuffled_.push_back(entries_[i].entry_id);
+    }
+  for (std::size_t i = 0; i < entries_.size(); ++i)  // tolerate an incomplete list
+    if (!placed[i]) unshuffled_.push_back(entries_[i].entry_id);
+}
+
+std::vector<std::size_t> PlayQueue::original_order() const {
+  std::vector<std::size_t> out;
+  if (!shuffle_) return out;
+  std::unordered_map<std::uint64_t, std::size_t> where;
+  for (std::size_t i = 0; i < entries_.size(); ++i) where.emplace(entries_[i].entry_id, i);
+  for (auto id : unshuffled_)
+    if (auto it = where.find(id); it != where.end()) out.push_back(it->second);
+  return out;
 }
 
 std::optional<QueueEntry> PlayQueue::peek_next() const {

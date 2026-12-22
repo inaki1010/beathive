@@ -264,8 +264,14 @@ Result<void> TrackRepo::set_loved(TrackId id, bool loved) {
 Result<void> TrackRepo::record_play(TrackId id, Timestamp when) {
   auto st = db_.prepare("UPDATE track SET play_count = play_count + 1, last_played = ? WHERE id = ?");
   BH_TRY(st);
-  st->bind(1, static_cast<std::int64_t>(when.time_since_epoch().count())).bind(2, id.value);
-  return st->run();
+  const auto at = static_cast<std::int64_t>(when.time_since_epoch().count());
+  st->bind(1, at).bind(2, id.value);
+  BH_TRY(st->run());
+  if (db_.changes() == 0) return {};  // no longer in the library
+  auto ev = db_.prepare("INSERT INTO play_event (track_id, at) VALUES (?, ?)");
+  BH_TRY(ev);
+  ev->bind(1, id.value).bind(2, at);
+  return ev->run();
 }
 
 Result<void> TrackRepo::set_missing(TrackId id, bool missing) {

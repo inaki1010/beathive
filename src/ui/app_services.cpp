@@ -1,5 +1,7 @@
 #include "ui/app_services.hpp"
 
+#include <functional>
+
 #include "core/db/track_repo.hpp"
 #include "core/playback/dsp.hpp"
 
@@ -25,6 +27,12 @@ AppServices::AppServices(std::filesystem::path dir, db::Database ui_db, db::Data
     if (!t || !*t) return 1.0f;
     return playback::replay_gain_factor((*t)->tags.replay_gain, mode, replay_gain_preamp_db.load(),
                                         prevent_clipping.load());
+  });
+  controller.set_group_resolver([this](TrackId id) -> std::uint64_t {
+    auto t = db::TrackRepo(playback_db).get(id);
+    if (!t || !*t || (*t)->tags.album.empty()) return 0;
+    const AlbumKey key = album_key_of(**t);
+    return std::hash<std::string>{}(key.album_artist + '\x1f' + key.album) | 1;  // never 0
   });
 }
 

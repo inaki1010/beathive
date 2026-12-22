@@ -230,3 +230,51 @@ TEST_CASE("shuffle plays every track exactly once") {
   std::sort(seq.begin(), seq.end());
   CHECK(seq == std::vector<int>{1, 2, 3, 4, 5});
 }
+
+TEST_CASE("a saved queue comes back paused where it was left, in the same shuffled order") {
+  SavedQueue saved;
+  {
+    Rig r;
+    r.ctl->set_repeat(RepeatMode::All);
+    r.ctl->play_tracks({TrackId{1}, TrackId{2}, TrackId{3}, TrackId{4}}, 1);
+    r.ctl->set_shuffle(true);
+    r.run_until([](const std::vector<float>& a) { return a.size() >= 4800; });
+    saved = r.ctl->save();
+  }
+  CHECK(saved.tracks.size() == 4);
+  REQUIRE(saved.current);
+  CHECK(saved.tracks[*saved.current] == TrackId{2});
+  CHECK(saved.position >= 90ms);
+
+  Rig r;
+  saved.tracks.push_back(TrackId{1000});  // gone from the library since
+  r.ctl->restore(saved);
+  CHECK(r.engine->state() == PlayState::Paused);
+  auto snap = r.ctl->snapshot();
+  REQUIRE(snap.entries.size() == 4);
+  for (std::size_t i = 0; i < 4; ++i) CHECK(snap.entries[i].track == saved.tracks[i]);
+  CHECK(snap.shuffle);
+  CHECK(snap.repeat == RepeatMode::All);
+  REQUIRE(r.ctl->now_playing());
+  CHECK(r.ctl->now_playing()->track == TrackId{2});
+  CHECK(r.skipped_ids().empty());
+
+  r.ctl->set_shuffle(false);  // the original order survived too
+  snap = r.ctl->snapshot();
+  for (std::size_t i = 0; i < 4; ++i) CHECK(snap.entries[i].track == TrackId{static_cast<std::int64_t>(i) + 1});
+
+  REQUIRE(wait_for([&] { return r.engine->position().has_value(); }));
+  CHECK(r.engine->position()->position == saved.position);
+}
+
+TEST_CASE("stop after current ends playback with the track, and play continues with the next") {
+  Rig r;
+  r.ctl->play_tracks({TrackId{1}, TrackId{2}, TrackId{3}});
+  r.ctl->set_stop_after_current(true);
+  CHECK(r.ctl->snapshot().stop_after_current);
+  auto audio = r.run_to_end();
+  CHECK(audio.size() == kLen);
+  CHECK(wait_for([&] { return !r.ctl->snapshot().stop_after_current; }));
+  r.ctl->toggle_pause();
+  CHECK(wait_for([&] { return r.ctl->now_playing() && r.ctl->now_playing()->track == TrackId{2}; }));
+}

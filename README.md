@@ -32,7 +32,7 @@ An artist sidebar narrows any view. Ctrl+F searches the whole library. **Ctrl+K*
 **View ▸ Mini Player** (Ctrl+M) shrinks BeatHive to a small always-on-top window (Wayland compositors may not honour always-on-top).
 
 ### Listening stats
-**Tools ▸ Listening Stats…** (Ctrl+I): listening time, plays, streak, plays per day and per hour, and your top songs, artists and albums over 7 days, 30 days, a year or all time. Kept on your computer. Plays from before this feature were only counted, not dated, so each song's history starts with its most recent one.
+**Tools ▸ Listening Stats…** (Ctrl+I): listening time, plays, streak, plays per day and per hour, and your top songs, artists and albums over 7 days, 30 days, a year or all time. Kept on your computer. Plays from before this feature were counted but not dated: they are included in the totals and top lists of any period the song was added in, but not in the charts.
 
 ![Listening stats](docs/screenshot-stats-dark.png)
 

@@ -123,3 +123,34 @@ TEST_CASE("genre overview and artist art agree with the browse lists") {
   REQUIRE(art);
   CHECK(art->at("x") == ArtId{6});  // "One" before "Two"
 }
+
+TEST_CASE("plays counted before the history began are used where they must belong") {
+  auto d = open_db();
+  db::TrackRepo repo(d);
+  const Timestamp now{1'750'000'000s};
+  auto recent = make_track("/m/a", "Recent", {"X"}, "One");
+  recent.lib.date_added = now - 24h * 10;
+  auto old = make_track("/m/b", "Old", {"Y"}, "Two");
+  old.lib.date_added = now - 24h * 400;
+  for (auto* t : {&recent, &old}) REQUIRE(repo.upsert(*t));
+  // As an upgraded library looks: the full count, but only the latest play dated.
+  REQUIRE(d.exec("UPDATE track SET play_count = 7, last_played = " + std::to_string((now - 24h).time_since_epoch().count())));
+  REQUIRE(d.exec("INSERT INTO play_event SELECT id, last_played FROM track"));
+
+  auto month = db::listening_stats(d, now - 24h * 30, now + 1s);
+  REQUIRE(month);
+  REQUIRE(month->top_songs.size() == 2);
+  CHECK(month->top_songs[0].name == "Recent");
+  CHECK(month->top_songs[0].plays == 7);  // added this month, so all seven were this month
+  CHECK(month->top_songs[1].plays == 1);  // the other six could be from any time
+  CHECK(month->plays == 8);
+  CHECK(month->undated == 6);
+  CHECK(month->first_plays == 1);
+
+  auto week = db::listening_stats(d, now - 24h * 7, now + 1s);
+  CHECK(week->plays == 2);
+  CHECK(week->undated == 0);
+  auto ever = db::listening_stats(d, Timestamp{}, now + 1s);
+  CHECK(ever->plays == 14);
+  CHECK(ever->undated == 12);
+}

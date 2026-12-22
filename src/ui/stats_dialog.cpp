@@ -262,6 +262,7 @@ StatsDialog::StatsDialog(db::Database& db, CoverCache& covers, QWidget* parent) 
 
   empty_ = new QLabel(tr("Nothing played in this period yet. A song counts once half of it has been heard."), page);
   empty_->setObjectName("empty_hint");
+  empty_->setWordWrap(true);
   lay->addWidget(empty_);
 
   auto heading = [&](const QString& text) {
@@ -318,7 +319,11 @@ void StatsDialog::load(int days) {
   tile_notes_[2]->setText(stats_.first_plays == 1 ? tr("1 song heard for the first time") : tr("%1 songs heard for the first time").arg(locale.toString(stats_.first_plays)));
   tiles_[3]->setText(locale.toString(stats_.streak_days));
   tile_notes_[3]->setText(stats_.streak_days ? (stats_.streak_days == 1 ? tr("day in a row") : tr("days in a row")) : tr("Play something today"));
-  empty_->setVisible(stats_.plays == 0);
+  if (stats_.undated > 0) tile_notes_[0]->clear();  // the days are only partly known
+  empty_->setText(stats_.plays == 0 ? tr("Nothing played in this period yet. A song counts once half of it has been heard.")
+                                    : tr("%1 of these plays are from before BeatHive kept dates. They count in the totals and top lists, "
+                                         "but can't be placed in the charts.").arg(locale.toString(stats_.undated)));
+  empty_->setVisible(stats_.plays == 0 || stats_.undated > 0);
 
   // Days for a month or less, months for anything longer.
   const bool monthly = days == 0 || days > 60;

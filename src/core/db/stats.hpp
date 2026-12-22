@@ -8,7 +8,12 @@
 
 namespace bh::db {
 
-// What was listened to over a period, from the play history.
+// What was listened to over a period.
+//
+// Plays from before the play history existed were counted per song but not dated (except the
+// latest). A song can't have been played before it was added, so when it was added within the
+// period its whole play count belongs there; those plays are in the totals and the top lists, but
+// not in `days` and `by_hour`.
 struct ListeningStats {
   struct Top {
     std::string name;
@@ -24,6 +29,7 @@ struct ListeningStats {
     std::chrono::milliseconds time{0};
   };
   int plays = 0;
+  int undated = 0;  // how many of those plays have no known date
   std::chrono::milliseconds time{0};  // full length of every counted play
   int songs = 0, artists = 0, albums = 0;  // distinct
   int first_plays = 0;                     // songs heard for the first time in the period

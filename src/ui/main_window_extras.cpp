@@ -1,7 +1,6 @@
-// The parts of MainWindow around the library views: Home, stats, quick jump, smart playlists,
+// The parts of MainWindow around the library views: stats, quick jump, smart playlists,
 // playback options, the saved session and the mini player.
 #include <QActionGroup>
-#include <QDate>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -11,18 +10,15 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QPushButton>
-#include <QRandomGenerator>
 #include <QSaveFile>
 #include <QScrollBar>
 #include <QSignalBlocker>
 #include <QStatusBar>
 #include <QTableView>
 #include <algorithm>
-#include <random>
 
 #include "core/db/playlist_repo.hpp"
 #include "core/db/query.hpp"
-#include "core/db/stats.hpp"
 #include "core/db/track_repo.hpp"
 #include "core/util/text.hpp"
 #include "ui/main_window.hpp"
@@ -41,123 +37,10 @@ namespace {
 Timestamp now_ts() { return std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now()); }
 float slider_gain(int percent) { return static_cast<float>(percent * percent) / 10'000.0f; }  // as in main_window.cpp
 QString songs_text(std::size_t n) { return n == 1 ? QObject::tr("1 song") : QObject::tr("%1 songs").arg(n); }
-std::string album_id(const std::string& artist, const std::string& album) { return text::to_lower(artist + '\x1f' + album); }
 
 }  // namespace
 
-// ------------------------------------------------------------------------ Home
-
-void MainWindow::reload_home() {
-  if (!home_stale_) return;
-  home_stale_ = false;
-  constexpr std::size_t kShelf = 20;
-  constexpr std::int64_t kDay = 86'400;
-  const std::int64_t now = now_ts().time_since_epoch().count();
-  db::Query q(app_.db);
-  auto found = q.albums({});
-  const std::vector<AlbumSummary> all = found ? std::move(*found) : std::vector<AlbumSummary>{};
-  home_empty_ = all.empty();
-  std::vector<AlbumSummary> albums;
-  for (const auto& a : all)
-    if (!a.key.album.empty()) albums.push_back(a);
-
-  auto pick = [&](HomeView::Row row, auto keep, auto before) {
-    std::vector<AlbumSummary> v;
-    std::copy_if(albums.begin(), albums.end(), std::back_inserter(v), keep);
-    std::stable_sort(v.begin(), v.end(), before);
-    if (v.size() > kShelf) v.resize(kShelf);
-    home_albums_[row] = std::move(v);
-  };
-  pick(HomeView::Recent, [](auto& a) { return a.last_played_unix > 0; },
-       [](auto& a, auto& b) { return a.last_played_unix > b.last_played_unix; });
-  pick(HomeView::Fresh, [](auto&) { return true; }, [](auto& a, auto& b) { return a.added_unix > b.added_unix; });
-  pick(HomeView::Forgotten, [&](auto& a) { return (a.plays >= 3 || a.loved > 0) && a.last_played_unix < now - 60 * kDay; },
-       [](auto& a, auto& b) { return a.plays + 5 * a.loved > b.plays + 5 * b.loved; });
-
-  home_albums_[HomeView::OnRepeat].clear();
-  if (auto month = db::listening_stats(app_.db, now_ts() - std::chrono::days{30}, now_ts() + 1s, static_cast<int>(kShelf))) {
-    std::map<std::string, const AlbumSummary*> by_id;
-    for (const auto& a : albums) by_id.emplace(album_id(a.key.album_artist, a.key.album), &a);
-    for (const auto& top : month->top_albums)
-      if (auto it = by_id.find(album_id(top.detail, top.name)); it != by_id.end() && top.plays >= 3)
-        home_albums_[HomeView::OnRepeat].push_back(*it->second);
-  }
-  // Albums hardly touched so far; the same ones all day, so they can be come back to.
-  std::vector<AlbumSummary> surprise;
-  std::copy_if(albums.begin(), albums.end(), std::back_inserter(surprise), [](auto& a) { return a.plays < a.track_count; });
-  std::shuffle(surprise.begin(), surprise.end(), std::mt19937(static_cast<unsigned>(QDate::currentDate().toJulianDay())));
-  if (surprise.size() > kShelf) surprise.resize(kShelf);
-  home_albums_[HomeView::Surprise] = std::move(surprise);
-
-  for (int r = HomeView::Recent; r < HomeView::RowCount; ++r) {
-    std::vector<TileItem> tiles;
-    for (const auto& a : home_albums_[r]) tiles.push_back(album_item(a));
-    home_->set_row(static_cast<HomeView::Row>(r), std::move(tiles));
-  }
-
-  mixes_.clear();
-  auto add_mix = [&](const QString& title, const QString& note, std::vector<Condition> rules, std::size_t at_least) {
-    AutoPlaylistSpec spec;
-    spec.root.conditions = std::move(rules);
-    spec.sort = SortField::Random;
-    spec.limit = 60;
-    if (auto ids = q.resolve(spec, now_ts()); ids && ids->size() >= at_least) mixes_.push_back({title, note, std::move(*ids)});
-  };
-  using F = RuleField;
-  using O = RuleOp;
-  const auto n = [](std::int64_t v) { return std::variant<std::string, std::int64_t>(v); };
-  add_mix(tr("Hearts"), tr("Songs you hearted"), {{F::Loved, O::Equal, n(1)}}, 5);
-  add_mix(tr("Rediscover"), tr("Played before, not lately"), {{F::PlayCount, O::Greater, n(0)}, {F::LastPlayed, O::NotInLastDays, n(45)}}, 10);
-  add_mix(tr("Never Played"), tr("Give these a chance"), {{F::PlayCount, O::Equal, n(0)}}, 10);
-  if (auto genres = q.genre_overview({})) {
-    std::stable_sort(genres->begin(), genres->end(), [](auto& a, auto& b) { return a.track_count > b.track_count; });
-    for (std::size_t i = 0; i < genres->size() && i < 5; ++i)
-      add_mix(tr("%1 Mix").arg(qs((*genres)[i].name)), tr("From %1 songs").arg((*genres)[i].track_count),
-              {{F::Genre, O::Is, (*genres)[i].name}}, 10);
-  }
-  std::vector<TileItem> cards;
-  for (const auto& m : mixes_) {
-    TileItem card;
-    card.title = m.title;
-    card.subtitle = m.note;
-    for (std::size_t i = 0; i < m.tracks.size() && card.mosaic.size() < 3; ++i)
-      if (const Track* t = cache_.get(m.tracks[i]); t && t->art && std::find(card.mosaic.begin(), card.mosaic.end(), t->art) == card.mosaic.end())
-        card.mosaic.push_back(t->art);
-    if (!card.mosaic.empty()) card.art = card.mosaic.front();
-    cards.push_back(std::move(card));
-  }
-  home_->set_row(HomeView::Mixes, std::move(cards));
-
-  std::int64_t songs = 0;
-  if (auto s = q.summary({})) songs = s->track_count;
-  QString summary = tr("%1 in your library").arg(songs_text(static_cast<std::size_t>(songs)));
-  if (auto week = db::listening_stats(app_.db, now_ts() - std::chrono::days{7}, now_ts() + 1s, 1); week && week->plays > 0) {
-    summary = tr("%1 of music this week").arg(listening_time(week->time)) + " · " +
-              (week->plays == 1 ? tr("1 play") : tr("%1 plays").arg(week->plays));
-    if (week->streak_days > 1) summary += " · " + tr("%1 days in a row").arg(week->streak_days);
-  }
-  home_->set_summary(summary);
-  if (!library_.scanning()) status_label_->setText(QString("%1 · %2").arg(albums.size() == 1 ? tr("1 album") : tr("%1 albums").arg(albums.size()), songs_text(static_cast<std::size_t>(songs))));
-}
-
-void MainWindow::home_action(int row, int index, bool play) {
-  const auto at = static_cast<std::size_t>(index);
-  if (row == HomeView::Mixes) {
-    if (at < mixes_.size()) play_ids(std::vector<TrackId>(mixes_[at].tracks), 0);
-    return;
-  }
-  if (at >= home_albums_[row].size()) return;
-  const AlbumKey key = home_albums_[row][at].key;
-  if (play) play_ids(whole_album_ids(key), 0);
-  else show_album(key);
-}
-
-void MainWindow::shuffle_all() {
-  auto ids = db::Query(app_.db).tracks({}, {SortField::Artist, false});
-  if (!ids || ids->empty()) return;
-  app_.controller.set_shuffle(true);
-  play_ids(*ids, static_cast<int>(QRandomGenerator::global()->bounded(static_cast<quint32>(ids->size()))));
-}
+// ------------------------------------------------------------- albums and stats
 
 std::vector<TrackId> MainWindow::whole_album_ids(const AlbumKey& key) {
   db::TrackFilter f;
@@ -627,7 +510,6 @@ void MainWindow::remove_missing() {
     QMessageBox::warning(this, tr("Remove Missing Songs"), qs(removed.error().message));
     return;
   }
-  home_stale_ = true;
   reload_in_place();
   statusBar()->showMessage(tr("Removed %1.").arg(songs_text(static_cast<std::size_t>(*removed))), 5000);
 }

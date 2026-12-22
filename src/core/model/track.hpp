@@ -132,8 +132,6 @@ struct AlbumSummary {
   ArtId art;
   std::int64_t added_unix = 0;  // newest date added among its tracks
   std::int64_t plays = 0;       // play counts of its tracks, summed
-  std::int64_t last_played_unix = 0;  // latest play of any of its tracks; 0 = never
-  int loved = 0;                      // how many of its tracks are hearted
 };
 
 struct ArtistSummary {

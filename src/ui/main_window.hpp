@@ -21,7 +21,6 @@
 #include "ui/controls.hpp"
 #include "ui/equalizer_dialog.hpp"
 #include "ui/folder_watcher.hpp"
-#include "ui/home_view.hpp"
 #include "ui/mini_player.hpp"
 #include "ui/quick_launcher.hpp"
 #include "ui/tag_editor.hpp"
@@ -89,8 +88,7 @@ class MainWindow : public QMainWindow {
   void play_ids(const std::vector<TrackId>& ids, int start_row);
   // Play / Play Next / Add to Queue for an album's tracks. `row` >= 0 narrows the queue actions to
   // that one track (and Play starts the album from it).
-  // With `album` off the songs are an arbitrary mix, so nothing that acts on their album is offered.
-  void show_tile_menu(const std::vector<TrackId>& ids, int row, const QPoint& global, const QString& play_label, bool album = true);
+  void show_tile_menu(const std::vector<TrackId>& ids, int row, const QPoint& global, const QString& play_label);
   db::TrackFilter current_filter() const;
   void update_empty_hint();
   void sync_playback();
@@ -110,10 +108,6 @@ class MainWindow : public QMainWindow {
   void remove_missing();
 
   // --- main_window_extras.cpp ---
-  // Home.
-  void reload_home();  // only if something changed since it was last built
-  void home_action(int row, int index, bool play);
-  void shuffle_all();
   std::vector<TrackId> whole_album_ids(const AlbumKey& key);  // whatever the search or sidebar shows
   void show_album(const AlbumKey& key);
   void show_artist(const std::string& name);
@@ -208,7 +202,6 @@ class MainWindow : public QMainWindow {
 #endif
 
   NavTree* nav_;
-  HomeView* home_;
   GenresView* genres_view_;
   std::vector<db::GenreCount> genres_;  // the tiles in the Genres view
   QLineEdit* search_;
@@ -233,7 +226,7 @@ class MainWindow : public QMainWindow {
   QLabel* status_label_;
   QProgressBar* progress_;
   QSplitter* main_split_;
-  QAction *side_action_, *home_view_action_, *undo_tags_action_;
+  QAction *side_action_, *undo_tags_action_;
   Personalization prefs_;
   QPointer<PersonalizeDialog> personalize_;
   QPointer<EqualizerDialog> equalizer_;
@@ -267,14 +260,6 @@ class MainWindow : public QMainWindow {
   std::vector<std::size_t> playlist_rows_;
 
   TagWriter tag_writer_;
-  struct Mix {
-    QString title, note;
-    std::vector<TrackId> tracks;
-  };
-  std::vector<Mix> mixes_;
-  std::vector<AlbumSummary> home_albums_[HomeView::RowCount];
-  bool home_stale_ = true;
-  bool home_empty_ = true;
   std::unique_ptr<MiniPlayer> mini_;
   FolderWatcher watcher_{this};
   int follow_ups_ = 0;  // scans still allowed to check that a copy in progress has finished

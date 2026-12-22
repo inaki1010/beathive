@@ -2,7 +2,7 @@
 
 A music library manager and player for Linux and Windows, written in C++23 with Qt 6. Built for large local collections, inspired by MusicBee.
 
-![BeatHive, dark theme, Home](docs/screenshot-home-dark.png)
+![BeatHive, dark theme, Album Covers view](docs/screenshot-covers-dark.png)
 
 Status: early development (v0.1.x). [SPEC.md](SPEC.md) has the roadmap.
 
@@ -16,9 +16,7 @@ Status: early development (v0.1.x). [SPEC.md](SPEC.md) has the roadmap.
 - Play counts, star ratings and hearts (click them in any track list), Recently Added and Recently Played. Hearts are sent to Last.fm as loved tracks when connected.
 
 ### Views
-**Home** (Ctrl+0): one-click mixes (hearts, rediscover, never played, your biggest genres) and shelves of albums: recently played, on repeat, new, forgotten favourites, and a daily handful you've hardly touched.
-
-Then Ctrl+1 to Ctrl+6:
+Switch with Ctrl+1 to Ctrl+6:
 
 1. **Tracks**: sortable, reorderable columns, including Time.
 2. **Album & Tracks**: albums with their track lists.
@@ -133,7 +131,6 @@ In the same window you can choose when a song is scrobbled (after a percentage o
 | Ctrl+I | Listening stats |
 | Ctrl+M | Mini player |
 | Ctrl+Z | Undo the last metadata edit |
-| Ctrl+0 | Home |
 | Ctrl+1 … Ctrl+6 | Tracks, Album & Tracks, Album Covers, Genres, Playlists, Now Playing |
 | Ctrl+F | Search |
 | Ctrl+O | Library folders |

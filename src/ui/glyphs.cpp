@@ -102,11 +102,6 @@ void paint_glyph(QPainter& p, Glyph g, const QRectF& r, const QColor& c, int lev
       p.drawLine(QPointF(19, 5), QPointF(13.4, 10.6));
       p.drawLine(QPointF(5, 19), QPointF(10.6, 13.4));
       break;
-    case Glyph::Home:
-      stroke();
-      p.drawPolyline(poly({{3.8, 11.4}, {12, 4.4}, {20.2, 11.4}}));
-      p.drawPolyline(poly({{6.2, 10}, {6.2, 19.2}, {17.8, 19.2}, {17.8, 10}}));
-      break;
     case Glyph::Sparkle: {
       QPainterPath spark;
       spark.moveTo(12, 3);

@@ -92,7 +92,7 @@ NavTree::NavTree(QWidget* parent) : QTreeWidget(parent) {
     connect(button, &QPushButton::clicked, this, [this, source = kSources[i]] {
       const bool same = !current_artist() && !current_playlist() && source_ == source;
       select(source);
-      if (same) emit selectionChanged();  // still means "show me that", e.g. from Home
+      if (same) emit selectionChanged();  // still means "show me that", e.g. from Now Playing
     });
   }
   shortcuts_layout->addStretch(1);

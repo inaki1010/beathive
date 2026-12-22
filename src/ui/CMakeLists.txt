@@ -15,7 +15,6 @@ add_library(bh_ui STATIC
   personalize_dialog.cpp
   playlists_view.cpp
   glyphs.cpp
-  home_view.cpp
   library_dialog.cpp
   library_service.cpp
   library_sort.cpp

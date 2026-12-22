@@ -75,11 +75,10 @@ QListWidget::item:selected:!active { background: @tint@; color: @text@; }
 QLabel#stage_time { color: rgba(255, 255, 255, 0.72); font-size: 12px; background: transparent; }
 #stage_cover { background: transparent; }
 #empty_state { background: @base@; }
-#home_view, #home_page { background: @base@; }
-#home_greeting { color: @text@; font-size: 26px; font-weight: 700; }
-#home_summary { color: @dim@; font-size: 13px; }
-#shelf_title { color: @text@; font-size: 16px; font-weight: 700; }
-#home_page QPushButton[segment="true"]:checked { background: @tint@; }
+#stats_page { background: @base@; }
+#stats_title { color: @text@; font-size: 26px; font-weight: 700; }
+#stats_heading { color: @text@; font-size: 16px; font-weight: 700; }
+#stats_page QPushButton[segment="true"]:checked { background: @tint@; }
 QDialog QLineEdit, QDialog QComboBox, QDialog QAbstractSpinBox { background: @raised@; color: @text@; border: 1px solid @border@; border-radius: 6px;
   padding: 5px 9px; min-height: 18px; selection-background-color: @accent@; selection-color: @accent_text@; }
 QDialog QLineEdit:focus, QDialog QComboBox:focus, QDialog QAbstractSpinBox:focus { border-color: @accent@; }

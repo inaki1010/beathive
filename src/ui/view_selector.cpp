@@ -8,7 +8,7 @@ namespace bh::ui {
 
 ViewSelector::ViewSelector(QWidget* parent) : QWidget(parent) {
   setObjectName("view_selector");
-  setMinimumWidth(800);
+  setMinimumWidth(700);
   setAttribute(Qt::WA_StyledBackground);
   auto* lay = new QHBoxLayout(this);
   lay->setContentsMargins(3, 3, 3, 3);
@@ -16,7 +16,6 @@ ViewSelector::ViewSelector(QWidget* parent) : QWidget(parent) {
   group_.setExclusive(true);
 
   const std::pair<ViewMode, QString> views[] = {
-      {ViewMode::Home, tr("Home")},
       {ViewMode::Tracks, tr("Tracks")},
       {ViewMode::AlbumTracks, tr("Album && Tracks")},
       {ViewMode::Covers, tr("Album Covers")},

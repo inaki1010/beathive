@@ -12,7 +12,7 @@ enum class Glyph {
   Play, Pause, Stop, Prev, Next, Shuffle, Repeat, RepeatOne,
   Volume, VolumeMute, Search, Close, Note, Clock, PlusCircle, Queue, Columns,
   Equalizer, Star, StarOutline, Hex, SortUp, SortDown, Back, Heart, HeartOutline,
-  Forward, Expand, Home, Sparkle, Moon,
+  Forward, Expand, Sparkle, Moon,
 };
 
 // `level` only matters for Volume: 0 = no waves .. 2 = two waves.

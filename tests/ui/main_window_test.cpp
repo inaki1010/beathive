@@ -812,29 +812,6 @@ TEST_CASE("ui: the queue and position survive a restart, paused") {
   CHECK(a.queue->model()->rowCount() == 0);
 }
 
-TEST_CASE("ui: home offers albums that play and open, and a search leaves it for the library") {
-  App a;
-  auto* selector = a.window->findChild<ViewSelector*>("view_selector");
-  auto* home = a.window->findChild<HomeView*>("home_view");
-  REQUIRE(home);
-  selector->set_mode(ViewMode::Home);
-  CHECK(home->isVisible());
-  auto* fresh = home->shelf(HomeView::Fresh);
-  REQUIRE(fresh->count() > 0);
-  CHECK_FALSE(home->shelf(HomeView::Recent)->isVisible());  // nothing played yet
-
-  emit home->play_requested(HomeView::Fresh, 0);
-  CHECK(wait_until([&] { return a.services->engine.state() == playback::PlayState::Playing; }));
-  QTest::mouseClick(fresh, Qt::LeftButton, {}, fresh->tile_rect(0).topLeft() + QPoint(20, 20));
-  CHECK(selector->mode() == ViewMode::Covers);
-  CHECK(a.window->findChild<TileGrid*>("album_grid")->expanded() >= 0);
-
-  selector->set_mode(ViewMode::Tracks);
-  selector->set_mode(ViewMode::Home);
-  a.search->setText("sine");
-  CHECK(selector->mode() == ViewMode::Tracks);
-}
-
 TEST_CASE("ui: a smart playlist can be made from rules and edited later") {
   App a;
   db::TrackRepo repo(a.services->db);

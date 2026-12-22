@@ -213,7 +213,7 @@ StatsDialog::StatsDialog(db::Database& db, CoverCache& covers, QWidget* parent) 
   area->setWidgetResizable(true);
   area->setFrameShape(QFrame::NoFrame);
   auto* page = new QWidget(area);
-  page->setObjectName("home_page");
+  page->setObjectName("stats_page");
   page->setAttribute(Qt::WA_StyledBackground);
   area->setWidget(page);
   outer->addWidget(area);
@@ -223,7 +223,7 @@ StatsDialog::StatsDialog(db::Database& db, CoverCache& covers, QWidget* parent) 
 
   auto* head = new QHBoxLayout;
   auto* title = new QLabel(tr("Your listening"), page);
-  title->setObjectName("home_greeting");
+  title->setObjectName("stats_title");
   head->addWidget(title);
   head->addStretch();
   period_ = new QButtonGroup(this);
@@ -267,7 +267,7 @@ StatsDialog::StatsDialog(db::Database& db, CoverCache& covers, QWidget* parent) 
 
   auto heading = [&](const QString& text) {
     auto* l = new QLabel(text, page);
-    l->setObjectName("shelf_title");
+    l->setObjectName("stats_heading");
     return l;
   };
   auto* charts = new QGridLayout;

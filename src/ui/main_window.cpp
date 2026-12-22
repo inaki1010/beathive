@@ -288,8 +288,6 @@ void MainWindow::build_ui() {
   }, center);
   views_ = new QStackedWidget(this);
   views_->addWidget(table_);
-  home_ = new HomeView(covers_, center);
-  views_->addWidget(home_);
   views_->addWidget(album_tracks_view_);
   views_->addWidget(albums_grid_);
   views_->addWidget(genres_view_);
@@ -480,7 +478,7 @@ void MainWindow::build_ui() {
     // Picking an artist or a library source from Now Playing or Playlists means "show me that": go
     // back to the library view used last.
     const auto mode = view_selector_->mode();
-    if (mode == ViewMode::NowPlaying || mode == ViewMode::Playlists || mode == ViewMode::Home) view_selector_->set_mode(last_library_mode_);
+    if (mode == ViewMode::NowPlaying || mode == ViewMode::Playlists) view_selector_->set_mode(last_library_mode_);
     reload_timer_.start();
   });
   connect(nav_, &NavTree::newPlaylistRequested, this, [this] { new_playlist_dialog(); });
@@ -511,8 +509,8 @@ void MainWindow::build_ui() {
   });
   connect(search_, &QLineEdit::textChanged, this, [this] {
     artists_stale_ = true;
-    // Home and Now Playing have nothing to filter: show the results where they can be seen.
-    if (const auto mode = view_selector_->mode(); !search_->text().isEmpty() && (mode == ViewMode::Home || mode == ViewMode::NowPlaying))
+    // Now Playing has nothing to filter: show the results where they can be seen.
+    if (const auto mode = view_selector_->mode(); !search_->text().isEmpty() && mode == ViewMode::NowPlaying)
       view_selector_->set_mode(last_library_mode_);
     search_timer_.start();
   });
@@ -544,15 +542,6 @@ void MainWindow::build_ui() {
   connect(genres_view_->albums_grid(), &TileGrid::context_requested, this, [this](int i, const QPoint& global) {
     show_tile_menu(album_track_ids(albums_[static_cast<std::size_t>(i)]), -1, global, tr("Play Album"));
   });
-  connect(home_, &HomeView::activated, this, [this](int row, int i) { home_action(row, i, false); });
-  connect(home_, &HomeView::play_requested, this, [this](int row, int i) { home_action(row, i, true); });
-  connect(home_, &HomeView::context_requested, this, [this](int row, int i, const QPoint& global) {
-    const auto at = static_cast<std::size_t>(i);
-    if (row == HomeView::Mixes) show_tile_menu(std::vector<TrackId>(mixes_[at].tracks), -1, global, tr("Play Mix"), false);
-    else show_tile_menu(whole_album_ids(home_albums_[row][at].key), -1, global, tr("Play Album"));
-  });
-  connect(home_, &HomeView::shuffle_all_requested, this, &MainWindow::shuffle_all);
-  connect(home_, &HomeView::stats_requested, this, &MainWindow::stats_dialog);
   connect(&covers_, &CoverCache::loaded, this, &MainWindow::pump_artist_icons);
   connect(playlists_view_, &PlaylistsView::newSmartRequested, this, &MainWindow::new_smart_playlist);
   connect(view_selector_, &ViewSelector::modeChanged, this, &MainWindow::set_view_mode);
@@ -721,8 +710,6 @@ void MainWindow::build_menus() {
     if (shown_track_) set_loved({shown_track_}, loved);
   });
   auto* modes = new QActionGroup(this);
-  home_view_action_ = view->addAction(tr("&Home"));
-  home_view_action_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_0));
   tracks_view_action_ = view->addAction(tr("&Tracks"));
   album_tracks_view_action_ = view->addAction(tr("&Album && Tracks"));
   covers_view_action_ = view->addAction(tr("Album &Covers"));
@@ -735,12 +722,11 @@ void MainWindow::build_menus() {
   genres_view_action_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_4));
   playlists_view_action_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_5));
   now_playing_view_action_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_6));
-  for (auto* a : {home_view_action_, tracks_view_action_, album_tracks_view_action_, covers_view_action_, genres_view_action_, playlists_view_action_, now_playing_view_action_}) {
+  for (auto* a : {tracks_view_action_, album_tracks_view_action_, covers_view_action_, genres_view_action_, playlists_view_action_, now_playing_view_action_}) {
     a->setCheckable(true);
     modes->addAction(a);
   }
   tracks_view_action_->setChecked(true);
-  connect(home_view_action_, &QAction::triggered, this, [this] { view_selector_->set_mode(ViewMode::Home); });
   connect(tracks_view_action_, &QAction::triggered, this, [this] { view_selector_->set_mode(ViewMode::Tracks); });
   connect(album_tracks_view_action_, &QAction::triggered, this, [this] { view_selector_->set_mode(ViewMode::AlbumTracks); });
   connect(covers_view_action_, &QAction::triggered, this, [this] { view_selector_->set_mode(ViewMode::Covers); });
@@ -954,7 +940,6 @@ void MainWindow::set_loved(const std::vector<TrackId>& ids, bool loved) {
     if (id == shown_track_) transport_->set_loved(true, loved);
   }
   album_tracks_view_->viewport()->update();
-  home_stale_ = true;
 }
 
 // ------------------------------------------------------------ playlists
@@ -1264,8 +1249,8 @@ void MainWindow::restore_settings() {
   }
   side_action_->setChecked(settings_.value("view/side_panel", true).toBool());
   {
-    const QString mode = settings_.value("view/mode", "home").toString();
-    view_selector_->set_mode(mode == "album_tracks" ? ViewMode::AlbumTracks : mode == "covers" ? ViewMode::Covers : mode == "genres" ? ViewMode::Genres : mode == "playlists" ? ViewMode::Playlists : mode == "now_playing" ? ViewMode::NowPlaying : mode == "home" ? ViewMode::Home : ViewMode::Tracks);
+    const QString mode = settings_.value("view/mode", "tracks").toString();
+    view_selector_->set_mode(mode == "album_tracks" ? ViewMode::AlbumTracks : mode == "covers" ? ViewMode::Covers : mode == "genres" ? ViewMode::Genres : mode == "playlists" ? ViewMode::Playlists : mode == "now_playing" ? ViewMode::NowPlaying : ViewMode::Tracks);
   }
   main_split_->widget(2)->setVisible(side_action_->isChecked());
 }
@@ -1382,7 +1367,6 @@ void MainWindow::save_settings() {
                                   : view_selector_->mode() == ViewMode::Genres    ? "genres"
                                   : view_selector_->mode() == ViewMode::NowPlaying ? "now_playing"
                                   : view_selector_->mode() == ViewMode::Playlists ? "playlists"
-                                  : view_selector_->mode() == ViewMode::Home      ? "home"
                                                                                   : "tracks");
   settings_.sync();
 }
@@ -1458,10 +1442,6 @@ db::TrackFilter MainWindow::current_filter() const {
 
 void MainWindow::set_view_mode(ViewMode mode) {
   switch (mode) {
-    case ViewMode::Home:
-      views_->setCurrentWidget(home_);
-      home_view_action_->setChecked(true);
-      break;
     case ViewMode::Tracks:
       views_->setCurrentWidget(table_);
       tracks_view_action_->setChecked(true);
@@ -1491,7 +1471,7 @@ void MainWindow::set_view_mode(ViewMode mode) {
   if (mode != ViewMode::Playlists && nav_->current_playlist()) nav_->select(NavSource::AllMusic);
   if (mode == ViewMode::Playlists && open_playlist_) nav_->select_playlist(*open_playlist_, /*notify=*/false);
   if (mode != ViewMode::NowPlaying) last_browse_mode_ = mode;
-  if (mode != ViewMode::NowPlaying && mode != ViewMode::Playlists && mode != ViewMode::Home) last_library_mode_ = mode;
+  if (mode != ViewMode::NowPlaying && mode != ViewMode::Playlists) last_library_mode_ = mode;
   reload_tracks();
 }
 
@@ -1644,7 +1624,7 @@ void MainWindow::play_ids(const std::vector<TrackId>& ids, int start_row) {
   app_.controller.play_tracks(ids, static_cast<std::size_t>(std::clamp<int>(start_row, 0, static_cast<int>(ids.size()) - 1)));
 }
 
-void MainWindow::show_tile_menu(const std::vector<TrackId>& ids, int row, const QPoint& global, const QString& play_label, bool album) {
+void MainWindow::show_tile_menu(const std::vector<TrackId>& ids, int row, const QPoint& global, const QString& play_label) {
   if (ids.empty()) return;
   const bool one = row >= 0 && row < static_cast<int>(ids.size());
   const std::vector<TrackId> picked_ids = one ? std::vector<TrackId>{ids[static_cast<std::size_t>(row)]} : ids;
@@ -1661,12 +1641,12 @@ void MainWindow::show_tile_menu(const std::vector<TrackId>& ids, int row, const 
   auto* love = menu.addAction(all_loved ? tr("Remove Heart") : tr("Heart"));
   menu.addSeparator();
   auto* edit_song = one ? menu.addAction(tr("Edit song metadata…")) : nullptr;
-  auto* edit_album = album ? menu.addAction(tr("Edit album metadata…")) : nullptr;
+  auto* edit_album = menu.addAction(tr("Edit album metadata…"));
   auto* fix_feat = menu.addAction(tr("Fix Featured Artists…"));
   menu.addSeparator();
   auto* song_cover = one ? menu.addAction(tr("Choose Song Cover…")) : nullptr;
-  auto* album_cover = album ? menu.addAction(tr("Choose Album Cover…")) : nullptr;
-  auto* online_cover = album ? menu.addAction(tr("Find Album Cover Online…")) : nullptr;
+  auto* album_cover = menu.addAction(tr("Choose Album Cover…"));
+  auto* online_cover = menu.addAction(tr("Find Album Cover Online…"));
   menu.addSeparator();
   const auto lyrics = add_lyrics_actions(menu, picked_ids);
   auto* picked = menu.exec(global);
@@ -1689,11 +1669,6 @@ void MainWindow::reload_tracks() {
   auto filter = current_filter();
   playlist_rows_.clear();
   model_.set_reorderable(false);
-  if (view_selector_->mode() == ViewMode::Home) {
-    reload_home();
-    update_empty_hint();
-    return;
-  }
   if (view_selector_->mode() == ViewMode::Playlists && !open_playlist_) {
     model_.set_ids({});
     reload_playlist_tiles();
@@ -1788,12 +1763,11 @@ void MainWindow::reload_tracks() {
 void MainWindow::update_empty_hint() {
   // The playlists overview has its own heading and New Playlist button, so no overlay there.
   const bool overview = view_selector_->mode() == ViewMode::Playlists && !open_playlist_;
-  const bool home = view_selector_->mode() == ViewMode::Home;
-  const bool empty = !overview && (home ? home_empty_ : model_.ids().empty()) && view_selector_->mode() != ViewMode::NowPlaying;
+  const bool empty = !overview && model_.ids().empty() && view_selector_->mode() != ViewMode::NowPlaying;
   if (empty) {
     bool has_folders = false;
     if (auto f = db::FolderRepo(app_.db).list()) has_folders = !f->empty();
-    const bool searching = !home && !search_->text().isEmpty();
+    const bool searching = !search_->text().isEmpty();
     empty_title_->setText(!has_folders ? tr("Welcome to BeatHive")
                           : searching  ? tr("No matches")
                           : current_playlist() ? tr("This playlist is empty")
@@ -1973,7 +1947,6 @@ void MainWindow::choose_cover(TrackId track, bool whole_album) {
   }
   cache_.invalidate();
   stage_track_ = {};  // the stage reloads its cover only when the track changes
-  home_stale_ = true;
   reload_all();
   sync_playback();
 }
@@ -2184,7 +2157,6 @@ void MainWindow::tags_changed(const TagWriter::Outcome& result, const QString& d
   covers_.clear();
   stage_track_ = {};
   artists_stale_ = true;
-  home_stale_ = true;
   undo_tags_action_->setEnabled(tag_writer_.can_undo());
   undo_tags_action_->setText(tag_writer_.can_undo() ? tr("&Undo Metadata Edit (%1 track(s))").arg(tag_writer_.undo_count()) : tr("&Undo Metadata Edit"));
   reload_all();
@@ -2372,7 +2344,6 @@ void MainWindow::on_tick() {
     (void)db::TrackRepo(app_.db).record_play(pos->item.id, now_ts());  // best effort
     cache_.invalidate(pos->item.id);
     model_.refresh_track(pos->item.id);
-    home_stale_ = true;
   }
   // Scrobble at the point chosen in the Last.fm window.
   if (pos->item.tag != scrobbled_tag_)
@@ -2402,7 +2373,6 @@ void MainWindow::add_folder_dialog() {
 void MainWindow::on_scan_finished(int added, int updated, int missing, int errors, bool cancelled) {
   progress_->hide();
   const bool quiet = library_.quiet(), changed = library_.last_changed();
-  if (changed) home_stale_ = true;
   if (quiet) {
     if (changed) reload_in_place();
     // A file may still have been copying when it was read: look once more when that should be over.

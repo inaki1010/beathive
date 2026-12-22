@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "ui/controls.hpp"
 #include "ui/theme.hpp"
 
 namespace bh::ui {
@@ -250,9 +251,9 @@ HomeView::HomeView(CoverCache& covers, QWidget* parent) : QScrollArea(parent) {
   lay->setContentsMargins(28, 22, 28, 28);
   lay->setSpacing(22);
 
-  greeting_ = new QLabel(page);
+  greeting_ = new ElidedLabel(page);
   greeting_->setObjectName("home_greeting");
-  summary_ = new QLabel(page);
+  summary_ = new ElidedLabel(page);
   summary_->setObjectName("home_summary");
   auto* stats = new QPushButton(tr("Listening Stats"), page);
   auto* shuffle = new QPushButton(tr("Shuffle All"), page);

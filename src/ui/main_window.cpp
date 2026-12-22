@@ -1390,6 +1390,7 @@ void MainWindow::save_settings() {
 void MainWindow::closeEvent(QCloseEvent* e) {
   save_settings();
   save_session();
+  session_timer_.disconnect();  // stopping below must not overwrite where we were
   mini_.reset();
   library_.cancel();
   app_.controller.stop();

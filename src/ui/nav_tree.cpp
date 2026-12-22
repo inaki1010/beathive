@@ -68,6 +68,9 @@ NavTree::NavTree(QWidget* parent) : QTreeWidget(parent) {
   artists_header_ = section(tr("ARTISTS"));
   artists_header_->setExpanded(true);
   setViewportMargins(0, 0, 0, kShortcutsHeight);
+  scroll_spacer_ = new QWidget(this);  // keeps the scroll bar above the shortcuts
+  scroll_spacer_->setFixedHeight(kShortcutsHeight);
+  addScrollBarWidget(scroll_spacer_, Qt::AlignBottom);
   shortcuts_panel_ = new QWidget(this);
   shortcuts_panel_->setObjectName("nav_shortcuts");
   shortcuts_panel_->setAttribute(Qt::WA_StyledBackground);
@@ -275,6 +278,7 @@ void NavTree::set_library_shortcuts_visible(bool visible) {
   if (shortcuts_visible_ == visible) return;
   shortcuts_visible_ = visible;
   shortcuts_panel_->setVisible(visible);
+  scroll_spacer_->setFixedHeight(visible ? kShortcutsHeight : 0);
   setViewportMargins(0, 0, 0, visible ? kShortcutsHeight : 0);
   resizeEvent(nullptr);
 }
@@ -282,6 +286,7 @@ void NavTree::set_library_shortcuts_visible(bool visible) {
 void NavTree::resizeEvent(QResizeEvent* e) {
   if (e) QTreeWidget::resizeEvent(e);
   if (shortcuts_panel_) shortcuts_panel_->setGeometry(0, height() - (shortcuts_visible_ ? kShortcutsHeight : 0), width(), kShortcutsHeight);
+  if (shortcuts_panel_) shortcuts_panel_->raise();
 }
 
 }  // namespace bh::ui

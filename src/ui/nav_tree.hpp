@@ -58,6 +58,7 @@ class NavTree : public QTreeWidget {
   QTreeWidgetItem* artists_header_ = nullptr;
   QHash<QString, QTreeWidgetItem*> artist_items_;
   QWidget* shortcuts_panel_ = nullptr;
+  QWidget* scroll_spacer_ = nullptr;
   QPushButton* source_buttons_[3]{};
   NavSource source_ = NavSource::AllMusic;
   bool shortcuts_visible_ = true;

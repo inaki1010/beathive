@@ -79,11 +79,21 @@ QLabel#stage_time { color: rgba(255, 255, 255, 0.72); font-size: 12px; backgroun
 #home_greeting { color: @text@; font-size: 26px; font-weight: 700; }
 #home_summary { color: @dim@; font-size: 13px; }
 #shelf_title { color: @text@; font-size: 16px; font-weight: 700; }
+#home_page QPushButton[segment="true"]:checked { background: @tint@; }
+QDialog QLineEdit, QDialog QComboBox, QDialog QAbstractSpinBox { background: @raised@; color: @text@; border: 1px solid @border@; border-radius: 6px;
+  padding: 5px 9px; min-height: 18px; selection-background-color: @accent@; selection-color: @accent_text@; }
+QDialog QLineEdit:focus, QDialog QComboBox:focus, QDialog QAbstractSpinBox:focus { border-color: @accent@; }
+QDialog QComboBox:disabled, QDialog QAbstractSpinBox:disabled { color: @faint@; }
+QDialog QAbstractSpinBox::up-button, QDialog QAbstractSpinBox::down-button { width: 0; border: none; }
+QDialog QAbstractSpinBox QLineEdit, QDialog QAbstractSpinBox QLineEdit:focus { background: transparent; border: none; padding: 0; min-height: 0; }
+QDialog QComboBox::drop-down { border: none; width: 24px; }
+QDialog QComboBox::down-arrow { image: url(:/images/chevron.png); width: 10px; height: 6px; }
+QDialog QComboBox QAbstractItemView { background: @raised@; color: @text@; border: 1px solid @border@; selection-background-color: @tint@; selection-color: @text@; }
 #stat_tile { background: @panel@; border: 1px solid @border@; border-radius: 10px; }
 #stat_value { color: @text@; font-size: 24px; font-weight: 700; }
 #smart_preview { color: @dim@; }
 #mini_player { background: @panel@; border: 1px solid @border@; }
-QDialog#quick_launcher { background: @raised@; border: 1px solid @border@; }
+#quick_launcher { background: @raised@; border: 1px solid @faint@; border-radius: 10px; }
 QLineEdit#launcher_input { background: transparent; color: @text@; border: none; border-bottom: 1px solid @border@;
                            padding: 14px 18px; font-size: 16px; selection-background-color: @accent@; selection-color: @accent_text@; }
 QListWidget#launcher_list { background: transparent; }

@@ -1,5 +1,6 @@
 #include "ui/quick_launcher.hpp"
 
+#include <QFocusEvent>
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QListWidget>
@@ -65,7 +66,7 @@ class EntryDelegate : public QStyledItemDelegate {
 
 }  // namespace
 
-QuickLauncher::QuickLauncher(CoverCache& covers, Search search, QWidget* parent) : QDialog(parent, Qt::Popup | Qt::FramelessWindowHint), search_(std::move(search)) {
+QuickLauncher::QuickLauncher(CoverCache& covers, Search search, QWidget* parent) : QFrame(parent), search_(std::move(search)) {
   setObjectName("quick_launcher");
   setAttribute(Qt::WA_DeleteOnClose);
   auto* lay = new QVBoxLayout(this);
@@ -84,11 +85,14 @@ QuickLauncher::QuickLauncher(CoverCache& covers, Search search, QWidget* parent)
   lay->addWidget(input_);
   lay->addWidget(list_, 1);
   resize(std::min(620, parent->width() - 80), 440);
-  move(parent->mapToGlobal(QPoint((parent->width() - width()) / 2, std::max(40, parent->height() / 8))));
+  move((parent->width() - width()) / 2, std::max(40, parent->height() / 8));
+  setAttribute(Qt::WA_StyledBackground);
   connect(&covers, &CoverCache::loaded, this, [this] { list_->viewport()->update(); });
   connect(input_, &QLineEdit::textChanged, this, &QuickLauncher::refresh);
   connect(list_, &QListWidget::itemClicked, this, &QuickLauncher::run_current);
   refresh();
+  show();
+  raise();
   input_->setFocus();
 }
 
@@ -144,7 +148,12 @@ bool QuickLauncher::eventFilter(QObject* watched, QEvent* e) {
       default: break;
     }
   }
-  return QDialog::eventFilter(watched, e);
+  // Clicking elsewhere dismisses it; switching to another window and back doesn't.
+  if (watched == input_ && e->type() == QEvent::FocusOut) {
+    const auto why = static_cast<QFocusEvent*>(e)->reason();
+    if (why != Qt::ActiveWindowFocusReason && why != Qt::PopupFocusReason) close();
+  }
+  return QFrame::eventFilter(watched, e);
 }
 
 }  // namespace bh::ui

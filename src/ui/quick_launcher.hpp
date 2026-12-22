@@ -1,5 +1,5 @@
 #pragma once
-#include <QDialog>
+#include <QFrame>
 #include <functional>
 #include <vector>
 
@@ -11,8 +11,9 @@ class QListWidget;
 
 namespace bh::ui {
 
-// Ctrl+K: type to jump to anything (songs, albums, artists, playlists, menu commands).
-class QuickLauncher : public QDialog {
+// Ctrl+K: type to jump to anything (songs, albums, artists, playlists, menu commands). Floats inside
+// the window rather than being a popup of its own, whose keyboard focus Wayland makes unreliable.
+class QuickLauncher : public QFrame {
   Q_OBJECT
  public:
   struct Entry {

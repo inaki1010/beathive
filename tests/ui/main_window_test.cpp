@@ -3,6 +3,7 @@
 #include <QFileDialog>
 #include <QMenu>
 #include <QMessageBox>
+#include <QPointer>
 #include <QPushButton>
 #include <QBuffer>
 #include <QCheckBox>
@@ -119,7 +120,7 @@ struct App {
 // Runs `act` on the first visible top-level W accepted by `match`, polling from the event loop so it
 // can drive modal dialogs and menus (whose exec() blocks the test until they close).
 template <typename W>
-void when_shown(std::function<void(W*)> act, std::function<bool(W*)> match = {}) {
+QPointer<QTimer> when_shown(std::function<void(W*)> act, std::function<bool(W*)> match = {}) {
   auto* timer = new QTimer;
   timer->setInterval(20);
   QObject::connect(timer, &QTimer::timeout, [timer, act, match] {
@@ -132,6 +133,7 @@ void when_shown(std::function<void(W*)> act, std::function<bool(W*)> match = {})
       }
   });
   timer->start();
+  return timer;  // delete it if the window may never show
 }
 
 // Picks the context-menu entry whose text starts with `label`.
@@ -427,8 +429,9 @@ TEST_CASE("ui: dismissing an album's context menu does nothing") {
   selector->set_mode(ViewMode::Covers);
   REQUIRE(wait_until([&] { return grid->count() == 1; }));
   bool dialog_opened = false;
+  QPointer<QTimer> waiting;
   when_shown<QMenu>([&](QMenu* menu) {
-    when_shown<QDialog>([&](QDialog* d) {  // the bug opened the metadata editor here
+    waiting = when_shown<QDialog>([&](QDialog* d) {  // the bug opened the metadata editor here
       dialog_opened = true;
       d->reject();
     });
@@ -437,6 +440,7 @@ TEST_CASE("ui: dismissing an album's context menu does nothing") {
   emit grid->context_requested(0, grid->mapToGlobal(QPoint(20, 20)));
   QTest::qWait(200);
   CHECK(!dialog_opened);
+  delete waiting;
 }
 
 TEST_CASE("ui: choosing an album cover shows it for every song and survives a rescan") {

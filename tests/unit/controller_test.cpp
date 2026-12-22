@@ -137,7 +137,8 @@ TEST_CASE("unplayable tracks are skipped and reported") {
 TEST_CASE("starting on an unplayable track moves on to the next") {
   Rig r;
   r.ctl->play_tracks({TrackId{900}, TrackId{2}});
-  auto audio = r.run_to_end();
+  // The engine is also stopped for a moment between failing to open 900 and starting 2.
+  auto audio = r.run_until([&](const std::vector<float>& a) { return !a.empty() && r.engine->state() == PlayState::Stopped; });
   CHECK(tracks_in(audio) == std::vector<int>{2});
 }
 

@@ -211,17 +211,20 @@ void MainWindow::stats_dialog() {
 // ------------------------------------------------------------------ quick jump
 
 void MainWindow::quick_launcher() {
+  if (auto* open = findChild<QuickLauncher*>()) {
+    open->close();  // the shortcut toggles it
+    return;
+  }
   db::Query q(app_.db);
   auto albums = q.albums({});
   auto artists = q.artists({});
   auto art = q.artist_art({});
-  auto* launcher = new QuickLauncher(
+  new QuickLauncher(  // shows itself, and is deleted when it closes
       covers_,
       [this, albums = albums ? std::move(*albums) : std::vector<AlbumSummary>{},
        artists = artists ? std::move(*artists) : std::vector<ArtistSummary>{},
        art = art ? std::move(*art) : std::map<std::string, ArtId>{}](const QString& typed) { return launcher_entries(typed, albums, artists, art); },
       this);
-  launcher->show();
 }
 
 std::vector<QuickLauncher::Entry> MainWindow::launcher_entries(const QString& typed, const std::vector<AlbumSummary>& albums,
@@ -292,7 +295,7 @@ std::vector<QuickLauncher::Entry> MainWindow::launcher_entries(const QString& ty
         self(self, a->menu(), path + QString::fromUtf8(" ▸ ") + name);
         continue;
       }
-      if (typed.isEmpty() && a->shortcut().isEmpty()) continue;
+      if (typed.isEmpty() && (a->shortcut().isEmpty() || path == QLatin1String("File"))) continue;  // a few to start from
       const int s = typed.isEmpty() ? 1 : QuickLauncher::score(name, typed) ? QuickLauncher::score(name, typed) : QuickLauncher::score(path + ' ' + name, typed) / 3;
       if (s) out.push_back({s, {a->shortcut().isEmpty() ? tr("Command") : a->shortcut().toString(QKeySequence::NativeText), name, path, Glyph::Forward, {},
                                 [act = QPointer<QAction>(a)] { if (act) act->trigger(); }}});

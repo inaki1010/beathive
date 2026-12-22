@@ -313,11 +313,11 @@ void StatsDialog::load(int days) {
   const int active = static_cast<int>(stats_.days.size());
   tile_notes_[0]->setText(active ? tr("%1 a day when listening").arg(listening_time(stats_.time / active)) : QString());
   tiles_[1]->setText(locale.toString(stats_.plays));
-  tile_notes_[1]->setText(tr("%1 different songs").arg(locale.toString(stats_.songs)));
+  tile_notes_[1]->setText(stats_.songs == 1 ? tr("1 song") : tr("%1 different songs").arg(locale.toString(stats_.songs)));
   tiles_[2]->setText(locale.toString(stats_.artists));
-  tile_notes_[2]->setText(tr("%1 songs heard for the first time").arg(locale.toString(stats_.first_plays)));
+  tile_notes_[2]->setText(stats_.first_plays == 1 ? tr("1 song heard for the first time") : tr("%1 songs heard for the first time").arg(locale.toString(stats_.first_plays)));
   tiles_[3]->setText(locale.toString(stats_.streak_days));
-  tile_notes_[3]->setText(stats_.streak_days ? tr("days in a row") : tr("Play something today"));
+  tile_notes_[3]->setText(stats_.streak_days ? (stats_.streak_days == 1 ? tr("day in a row") : tr("days in a row")) : tr("Play something today"));
   empty_->setVisible(stats_.plays == 0);
 
   // Days for a month or less, months for anything longer.

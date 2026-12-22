@@ -289,7 +289,9 @@ bool Engine::ensure_output() {
     std::lock_guard lk(mu_);
     dev = device_id_;
   }
-  auto fmt = output_->open(dev, [this](float* out, std::size_t n) { render(out, n); });
+  const auto callback = [this](float* out, std::size_t n) { render(out, n); };
+  auto fmt = output_->open(dev, callback);
+  if (!fmt && !dev.empty()) fmt = output_->open({}, callback);  // unplugged: better the default than silence
   if (!fmt) {
     fail(fmt.error(), {});
     return false;

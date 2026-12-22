@@ -75,6 +75,18 @@ QListWidget::item:selected:!active { background: @tint@; color: @text@; }
 QLabel#stage_time { color: rgba(255, 255, 255, 0.72); font-size: 12px; background: transparent; }
 #stage_cover { background: transparent; }
 #empty_state { background: @base@; }
+#home_view, #home_page { background: @base@; }
+#home_greeting { color: @text@; font-size: 26px; font-weight: 700; }
+#home_summary { color: @dim@; font-size: 13px; }
+#shelf_title { color: @text@; font-size: 16px; font-weight: 700; }
+#stat_tile { background: @panel@; border: 1px solid @border@; border-radius: 10px; }
+#stat_value { color: @text@; font-size: 24px; font-weight: 700; }
+#smart_preview { color: @dim@; }
+#mini_player { background: @panel@; border: 1px solid @border@; }
+QDialog#quick_launcher { background: @raised@; border: 1px solid @border@; }
+QLineEdit#launcher_input { background: transparent; color: @text@; border: none; border-bottom: 1px solid @border@;
+                           padding: 14px 18px; font-size: 16px; selection-background-color: @accent@; selection-color: @accent_text@; }
+QListWidget#launcher_list { background: transparent; }
 #queue_head { background: @panel@; border-top: 1px solid @border@; }
 QLabel#badge { background: @raised@; color: @dim@; border: 1px solid @border@; border-radius: 9px; padding: 2px 8px;
                font-size: 11px; font-weight: 600; }

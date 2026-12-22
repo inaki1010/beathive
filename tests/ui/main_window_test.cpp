@@ -4,7 +4,11 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QBuffer>
 #include <QCheckBox>
+#include <QComboBox>
+#include <QSignalSpy>
+#include <map>
 #include <QSlider>
 #include <QColorDialog>
 #include <QRadioButton>
@@ -32,6 +36,10 @@
 #include "ui/queue_model.hpp"
 #include "ui/now_playing_stage.hpp"
 #include "ui/personalize_dialog.hpp"
+#include "ui/quick_launcher.hpp"
+#include "ui/smart_playlist_dialog.hpp"
+#include "ui/stats_dialog.hpp"
+#include "ui/tag_editor.hpp"
 #include "ui/tile_grid.hpp"
 #include "ui/item_roles.hpp"
 #include "ui/main_window.hpp"
@@ -75,6 +83,10 @@ struct App {
     REQUIRE(library::Scanner(services->db).scan(folder));
 
     settings = std::make_unique<QSettings>(from_path(dir.path / "settings.ini"), QSettings::IniFormat);
+    settings->setValue("view/mode", "tracks");  // most tests are about the track list
+    open();
+  }
+  void open() {
     window = std::make_unique<MainWindow>(*services, *settings);
     window->show();
     REQUIRE(QTest::qWaitForWindowExposed(window.get()));
@@ -86,10 +98,11 @@ struct App {
     REQUIRE(queue);
     REQUIRE(search);
   }
-  ~App() {
+  void close() {
     window->close();
     window.reset();  // before the services it points at
   }
+  ~App() { close(); }
 
   QModelIndex cell(int row, int col) const { return table->model()->index(row, col); }
   // Select the row with a real click, then deliver the double-click event the view reacts to.
@@ -691,4 +704,262 @@ TEST_CASE("ui: right-clicking a song in an open album offers the song menu") {
   pick_menu_item("Add to Queue");
   emit tracks->customContextMenuRequested(tracks->visualRect(tracks->model()->index(2, 1)).center());
   REQUIRE(wait_until([&] { return app.services->controller.snapshot().entries.size() == 1; }));
+}
+
+// ---------------------------------------------------------------- the overhaul
+
+TEST_CASE("ui: editing several songs changes only the fields that were touched, and can be undone") {
+  App a;
+  auto* model = static_cast<TrackTableModel*>(a.table->model());
+  db::TrackRepo repo(a.services->db);
+  std::map<std::int64_t, TagData> before;
+  for (int r = 0; r < model->rowCount(); ++r) {
+    // Give each song its own values, on disk and in the library.
+    auto t = **repo.get(model->id_at(r));
+    t.tags.title = "Song " + std::to_string(r);
+    t.tags.track_no = r + 1;
+    t.tags.comment = "note " + std::to_string(r);
+    t.tags.replay_gain.track_gain_db = -1.0 - r;
+    REQUIRE(tags::write_tags(t.file.path, t.tags));
+    REQUIRE(repo.update_tags(t.id, t.tags));
+    before[t.id.value] = t.tags;
+  }
+  a.window->reload_all();
+  a.table->selectAll();
+
+  pick_menu_item("Edit song metadata");
+  when_shown<QDialog>([](QDialog* d) {
+    CHECK_FALSE(d->findChild<QLineEdit*>("tag_field_0"));  // one title for all makes no sense
+    auto* genre = d->findChild<QLineEdit*>("tag_field_4");
+    REQUIRE(genre);
+    genre->setText("Ambient; Drone");
+    d->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Save)->click();
+  }, is_plain_dialog);
+  emit a.table->customContextMenuRequested(a.table->visualRect(a.cell(0, TrackTableModel::Title)).center());
+
+  for (auto& [id, old] : before) {
+    auto t = **repo.get(TrackId{id});
+    auto file = tags::read_tags(t.file.path);
+    REQUIRE(file);
+    for (const TagData* now : {&t.tags, &file->tags}) {
+      CHECK(now->genres == std::vector<std::string>{"Ambient", "Drone"});
+      CHECK(now->title == old.title);
+      CHECK(now->track_no == old.track_no);
+      CHECK(now->comment == old.comment);
+      CHECK(now->replay_gain.track_gain_db == old.replay_gain.track_gain_db);
+    }
+  }
+
+  QAction* undo = nullptr;
+  for (auto* act : a.window->findChildren<QAction*>())
+    if (act->text().startsWith("&Undo Metadata")) undo = act;
+  REQUIRE(undo);
+  REQUIRE(undo->isEnabled());
+  undo->trigger();
+  CHECK_FALSE(undo->isEnabled());
+  for (auto& [id, old] : before) {
+    auto t = **repo.get(TrackId{id});
+    CHECK(t.tags.genres == old.genres);
+    CHECK(tags::read_tags(t.file.path)->tags.genres == old.genres);
+  }
+}
+
+TEST_CASE("ui: undoing an embedded cover restores the one before it") {
+  App a;
+  const TrackId id = static_cast<TrackTableModel*>(a.table->model())->id_at(0);
+  auto track = **db::TrackRepo(a.services->db).get(id);
+  const auto old = tags::read_cover(track.file.path);
+  REQUIRE(old);
+  QImage image(8, 8, QImage::Format_RGB32);
+  image.fill(Qt::green);
+  QByteArray png;
+  QBuffer buffer(&png);
+  image.save(&buffer, "PNG");
+  tags::CoverArt cover{{png.begin(), png.end()}, "image/png"};
+  TagWriter writer(a.services->db);
+  CHECK(writer.write({{track, track.tags}}, cover, true, {}).saved == 1);
+  CHECK((*tags::read_cover(track.file.path))->data == cover.data);
+  CHECK(writer.undo({}).saved == 1);
+  const auto now = tags::read_cover(track.file.path);
+  REQUIRE(now);
+  CHECK(now->has_value() == old->has_value());
+  if (*now && *old) CHECK((*now)->data == (*old)->data);
+  CHECK((**db::TrackRepo(a.services->db).get(id)).art == track.art);
+}
+
+TEST_CASE("ui: the queue and position survive a restart, paused") {
+  App a;
+  a.window->play_row(2);
+  REQUIRE(wait_until([&] { return a.services->engine.position() && a.services->engine.position()->position.count() > 50; }));
+  const auto playing = a.services->controller.now_playing()->track;
+  const int length = a.queue->model()->rowCount();
+  a.close();
+  a.services->controller.clear();
+  a.open();
+  CHECK(a.queue->model()->rowCount() == length);
+  REQUIRE(a.services->controller.now_playing());
+  CHECK(a.services->controller.now_playing()->track == playing);
+  CHECK(a.services->engine.state() == playback::PlayState::Paused);
+
+  a.settings->setValue("playback/resume_session", false);
+  a.close();
+  a.services->controller.clear();
+  a.open();
+  CHECK(a.queue->model()->rowCount() == 0);
+}
+
+TEST_CASE("ui: home offers albums that play and open, and a search leaves it for the library") {
+  App a;
+  auto* selector = a.window->findChild<ViewSelector*>("view_selector");
+  auto* home = a.window->findChild<HomeView*>("home_view");
+  REQUIRE(home);
+  selector->set_mode(ViewMode::Home);
+  CHECK(home->isVisible());
+  auto* fresh = home->shelf(HomeView::Fresh);
+  REQUIRE(fresh->count() > 0);
+  CHECK_FALSE(home->shelf(HomeView::Recent)->isVisible());  // nothing played yet
+
+  emit home->play_requested(HomeView::Fresh, 0);
+  CHECK(wait_until([&] { return a.services->engine.state() == playback::PlayState::Playing; }));
+  QTest::mouseClick(fresh, Qt::LeftButton, {}, fresh->tile_rect(0).topLeft() + QPoint(20, 20));
+  CHECK(selector->mode() == ViewMode::Covers);
+  CHECK(a.window->findChild<TileGrid*>("album_grid")->expanded() >= 0);
+
+  selector->set_mode(ViewMode::Tracks);
+  selector->set_mode(ViewMode::Home);
+  a.search->setText("sine");
+  CHECK(selector->mode() == ViewMode::Tracks);
+}
+
+TEST_CASE("ui: a smart playlist can be made from rules and edited later") {
+  App a;
+  db::TrackRepo repo(a.services->db);
+  auto* model = static_cast<TrackTableModel*>(a.table->model());
+  REQUIRE(repo.set_loved(model->id_at(1), true));
+  auto trigger = [&](const QString& text) {
+    for (auto* act : a.window->findChildren<QAction*>())
+      if (act->text() == text) return act->trigger();
+    FAIL("no such action");
+  };
+  when_shown<QDialog>([](QDialog* d) {
+    auto* from = d->findChild<QComboBox*>("smart_template");
+    REQUIRE(from);
+    from->setCurrentIndex(1);
+    emit from->activated(1);  // Hearts
+    CHECK(d->findChild<QLineEdit*>("smart_name")->text() == "Hearts");
+    CHECK(wait_until([&] { return d->findChild<QLabel*>("smart_preview")->text().startsWith("1 song"); }));
+    d->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Save)->click();
+  }, is_plain_dialog);
+  trigger("New S&mart Playlist…");
+  REQUIRE(wait_until([&] { return a.table->model()->rowCount() == 1; }));
+  auto list = db::PlaylistRepo(a.services->db).list();
+  REQUIRE(list->size() == 1);
+  CHECK(list->front().kind == PlaylistKind::Auto);
+
+  SmartPlaylistDialog again("x", *(*db::PlaylistRepo(a.services->db).get(list->front().id))->rules, {});
+  const auto spec = again.spec();
+  REQUIRE(spec.root.conditions.size() == 1);
+  CHECK(spec.root.conditions[0].field == RuleField::Loved);
+  CHECK(std::get<std::int64_t>(spec.root.conditions[0].value) == 1);
+}
+
+TEST_CASE("ui: quick jump finds songs, albums and commands") {
+  App a;
+  auto* model = static_cast<TrackTableModel*>(a.table->model());
+  auto t = **db::TrackRepo(a.services->db).get(model->id_at(3));
+  t.tags.title = "Zanzibar Nights";
+  REQUIRE(db::TrackRepo(a.services->db).update_tags(t.id, t.tags));
+  a.window->reload_all();
+  auto open = [&]() -> QuickLauncher* {
+    for (auto* act : a.window->findChildren<QAction*>())
+      if (act->text() == "&Quick Jump…") act->trigger();
+    return a.window->findChild<QuickLauncher*>("quick_launcher");
+  };
+  auto* launcher = open();
+  REQUIRE(launcher);
+  auto* input = launcher->findChild<QLineEdit*>("launcher_input");
+  input->setText("zanz");
+  auto* list = launcher->findChild<QListWidget*>("launcher_list");
+  REQUIRE(list->count() >= 1);
+  CHECK(list->item(0)->text() == "Zanzibar Nights");
+  QTest::keyClick(input, Qt::Key_Return);
+  CHECK(wait_until([&] { return a.services->controller.now_playing() && a.services->controller.now_playing()->track == t.id; }));
+  CHECK(wait_until([&] { return !a.window->findChild<QuickLauncher*>("quick_launcher"); }));
+
+  launcher = open();
+  REQUIRE(launcher);
+  input = launcher->findChild<QLineEdit*>("launcher_input");
+  input->setText("genres");
+  QTest::keyClick(input, Qt::Key_Return);
+  CHECK(a.window->findChild<ViewSelector*>("view_selector")->mode() == ViewMode::Genres);
+
+  CHECK(QuickLauncher::score("Hail to the Thief", "hail thief") > 0);
+  CHECK(QuickLauncher::score("Hail to the Thief", "hail nope") == 0);
+  CHECK(QuickLauncher::score("Kid A", "kid") > QuickLauncher::score("Skid Row", "kid"));
+}
+
+TEST_CASE("ui: music added to a watched folder shows up by itself") {
+  App a;
+  QSignalSpy scanned(&a.window->library(), &LibraryService::scanFinished);
+  a.window->library().scan_all();
+  REQUIRE(scanned.wait());
+  auto* watcher = a.window->findChild<FolderWatcher*>();
+  REQUIRE(watcher);
+  watcher->set_quiet_time(100);
+  REQUIRE(wait_until([&] { return watcher->watched() > 0; }));
+  a.table->selectRow(1);
+  const auto selected = static_cast<TrackTableModel*>(a.table->model())->id_at(1);
+  copy_fixture("sine.flac", a.dir.path / "music" / "new.flac");
+  CHECK(wait_until([&] { return a.table->model()->rowCount() == 6; }));
+  // The refresh nobody asked for keeps the selection.
+  const auto rows = a.table->selectionModel()->selectedRows();
+  REQUIRE(rows.size() == 1);
+  CHECK(static_cast<TrackTableModel*>(a.table->model())->id_at(rows[0].row()) == selected);
+}
+
+TEST_CASE("ui: the mini player stands in for the window and gives it back") {
+  App a;
+  a.window->play_row(0);
+  auto trigger = [&] {
+    for (auto* act : a.window->findChildren<QAction*>())
+      if (act->text() == "&Mini Player") act->trigger();
+  };
+  trigger();
+  MiniPlayer* mini = nullptr;
+  for (auto* w : QApplication::topLevelWidgets())
+    if (auto* m = qobject_cast<MiniPlayer*>(w)) mini = m;
+  REQUIRE(mini);
+  CHECK(mini->isVisible());
+  CHECK_FALSE(a.window->isVisible());
+  mini->close();  // as a window manager would
+  CHECK(a.window->isVisible());
+  CHECK_FALSE(mini->isVisible());
+}
+
+TEST_CASE("ui: keep playing adds similar songs at the end of the queue") {
+  App a;
+  a.settings->setValue("playback/endless", true);
+  a.close();
+  a.open();
+  const auto id = static_cast<TrackTableModel*>(a.table->model())->id_at(0);
+  a.services->controller.play_tracks({id});
+  CHECK(wait_until([&] { return a.queue->model()->rowCount() == 5; }));  // everything else in this small library
+}
+
+TEST_CASE("ui: listening stats show what was played") {
+  App a;
+  const auto id = static_cast<TrackTableModel*>(a.table->model())->id_at(0);
+  const auto now = std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now());
+  for (int i = 0; i < 3; ++i) REQUIRE(db::TrackRepo(a.services->db).record_play(id, now - std::chrono::hours{24 * i}));
+  CoverCache covers(a.services->db);
+  StatsDialog d(a.services->db, covers);
+  auto charts = d.findChildren<BarChart*>();
+  REQUIRE(charts.size() == 2);
+  for (auto* c : charts) {
+    int sum = 0;
+    for (auto& b : c->bars()) sum += b.value;
+    CHECK(sum == 3);
+  }
+  d.show();
+  CHECK_FALSE(d.grab().isNull());
 }

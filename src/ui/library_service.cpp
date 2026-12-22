@@ -14,12 +14,13 @@ LibraryService::~LibraryService() {
 
 void LibraryService::cancel() { worker_.request_stop(); }
 
-void LibraryService::scan_all() {
+void LibraryService::scan_all(bool quiet) {
   if (scanning_.exchange(true)) return;
+  quiet_ = quiet;
   emit scanStarted();
   worker_ = std::jthread([this](std::stop_token stop) {
     int added = 0, updated = 0, missing = 0, errors = 0;
-    bool cancelled = false;
+    bool cancelled = false, changed = false;
 
     auto db = db::Database::open(db_path_);  // this thread's own connection
     if (db) {
@@ -45,6 +46,7 @@ void LibraryService::scan_all() {
           missing += static_cast<int>(report->newly_missing);
           errors += static_cast<int>(report->errors.size());
           cancelled |= report->cancelled;
+          changed |= report->added + report->updated + report->newly_missing + report->restored + report->covers_updated > 0;
         }
       }
     } else {
@@ -52,8 +54,9 @@ void LibraryService::scan_all() {
     }
     QMetaObject::invokeMethod(
         this,
-        [this, added, updated, missing, errors, cancelled] {
+        [this, added, updated, missing, errors, cancelled, changed] {
           scanning_ = false;
+          last_changed_ = changed;
           emit scanFinished(added, updated, missing, errors, cancelled);
         },
         Qt::QueuedConnection);

@@ -1,4 +1,5 @@
 #pragma once
+#include <map>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -19,7 +20,11 @@
 #include "ui/album_tracks_view.hpp"
 #include "ui/controls.hpp"
 #include "ui/equalizer_dialog.hpp"
-#include "ui/filter_browser.hpp"
+#include "ui/folder_watcher.hpp"
+#include "ui/home_view.hpp"
+#include "ui/mini_player.hpp"
+#include "ui/quick_launcher.hpp"
+#include "ui/tag_editor.hpp"
 #include "ui/genres_view.hpp"
 #include "ui/glyphs.hpp"
 #include "ui/library_service.hpp"
@@ -84,7 +89,8 @@ class MainWindow : public QMainWindow {
   void play_ids(const std::vector<TrackId>& ids, int start_row);
   // Play / Play Next / Add to Queue for an album's tracks. `row` >= 0 narrows the queue actions to
   // that one track (and Play starts the album from it).
-  void show_tile_menu(const std::vector<TrackId>& ids, int row, const QPoint& global, const QString& play_label);
+  // With `album` off the songs are an arbitrary mix, so nothing that acts on their album is offered.
+  void show_tile_menu(const std::vector<TrackId>& ids, int row, const QPoint& global, const QString& play_label, bool album = true);
   db::TrackFilter current_filter() const;
   void update_empty_hint();
   void sync_playback();
@@ -97,6 +103,47 @@ class MainWindow : public QMainWindow {
   std::pair<QAction*, QAction*> add_lyrics_actions(QMenu& menu, const std::vector<TrackId>& ids);
   void handle_lyrics_action(QAction* picked, const std::pair<QAction*, QAction*>& actions, const std::vector<TrackId>& ids);
   void edit_metadata(const std::vector<TrackId>& ids, bool album);
+  // Writes the changes (see TagWriter), refreshes everything and reports. Returns songs saved.
+  int save_tags(const std::vector<TagWriter::Change>& changes, const std::optional<tags::CoverArt>& cover, bool whole_album);
+  void undo_tags();
+  void tags_changed(const TagWriter::Outcome& result, const QString& done);
+  void remove_missing();
+
+  // --- main_window_extras.cpp ---
+  // Home.
+  void reload_home();  // only if something changed since it was last built
+  void home_action(int row, int index, bool play);
+  void shuffle_all();
+  std::vector<TrackId> whole_album_ids(const AlbumKey& key);  // whatever the search or sidebar shows
+  void show_album(const AlbumKey& key);
+  void show_artist(const std::string& name);
+  void stats_dialog();
+  void quick_launcher();
+  std::vector<QuickLauncher::Entry> launcher_entries(const QString& typed, const std::vector<AlbumSummary>& albums,
+                                                     const std::vector<ArtistSummary>& artists,
+                                                     const std::map<std::string, ArtId>& artist_art);
+  // Smart playlists.
+  void new_smart_playlist();
+  void edit_smart_playlist(PlaylistId id);
+  QString describe_matches(const AutoPlaylistSpec& spec);
+  // Playback options.
+  void build_playback_options(QMenu* menu);
+  void fill_output_menu(QMenu* menu);
+  void set_sleep(int minutes);  // 0 = off
+  void sleep_tick();
+  void start_radio(TrackId seed);
+  void keep_playing(const playback::QueueSnapshot& snap);  // tops up the queue on its last song
+  void seek_by(std::chrono::milliseconds delta);
+  void save_session();
+  void restore_session();
+  // Mini player.
+  void enter_mini();
+  void leave_mini();
+  void sync_mini(const Track* t);
+  // Sidebar pictures arrive in the background.
+  void pump_artist_icons();
+  // After a scan nobody asked for: refresh without losing the user's place.
+  void reload_in_place();
   // Picks the cover shown for one song, or for its whole album.
   void choose_cover(TrackId track, bool whole_album);
   // Looks the album's cover up online, then either writes it into the songs or adds it to the
@@ -161,7 +208,7 @@ class MainWindow : public QMainWindow {
 #endif
 
   NavTree* nav_;
-  FilterBrowser* filter_;
+  HomeView* home_;
   GenresView* genres_view_;
   std::vector<db::GenreCount> genres_;  // the tiles in the Genres view
   QLineEdit* search_;
@@ -182,12 +229,11 @@ class MainWindow : public QMainWindow {
   std::optional<std::string> selected_genre_;  // the genre open in the Genres view
   ViewMode last_browse_mode_ = ViewMode::Tracks;  // where the sidebar takes you from Now Playing
   QPushButton* empty_add_;
-  IconButton* filter_button_;
   QAction *search_action_, *clear_action_;
   QLabel* status_label_;
   QProgressBar* progress_;
   QSplitter* main_split_;
-  QAction *filter_action_, *side_action_;
+  QAction *side_action_, *home_view_action_, *undo_tags_action_;
   Personalization prefs_;
   QPointer<PersonalizeDialog> personalize_;
   QPointer<EqualizerDialog> equalizer_;
@@ -219,6 +265,26 @@ class MainWindow : public QMainWindow {
   PlaylistSort playlist_sort_ = PlaylistSort::NameAsc;
   bool hide_featured_ = false;
   std::vector<std::size_t> playlist_rows_;
+
+  TagWriter tag_writer_;
+  struct Mix {
+    QString title, note;
+    std::vector<TrackId> tracks;
+  };
+  std::vector<Mix> mixes_;
+  std::vector<AlbumSummary> home_albums_[HomeView::RowCount];
+  bool home_stale_ = true;
+  bool home_empty_ = true;
+  std::unique_ptr<MiniPlayer> mini_;
+  FolderWatcher watcher_{this};
+  int follow_ups_ = 0;  // scans still allowed to check that a copy in progress has finished
+  QTimer session_timer_;
+  bool endless_ = false;
+  std::optional<std::chrono::steady_clock::time_point> sleep_at_;
+  QPushButton* sleep_button_ = nullptr;
+  std::vector<std::pair<int, QAction*>> sleep_actions_;
+  QAction* stop_after_action_ = nullptr;
+  std::vector<std::pair<std::string, ArtId>> artist_icons_wanted_;
 };
 
 }  // namespace bh::ui

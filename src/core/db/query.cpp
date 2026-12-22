@@ -27,6 +27,7 @@ const char* column_for(RuleField f) {
     case RuleField::DurationSeconds: return "(t.duration_ms / 1000)";
     case RuleField::DateAdded: return "t.date_added";
     case RuleField::LastPlayed: return "t.last_played";
+    case RuleField::Loved: return "t.loved";
   }
   return "NULL";
 }

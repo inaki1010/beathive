@@ -1,4 +1,5 @@
 #pragma once
+#include <QHash>
 #include <QTreeWidget>
 #include <QIcon>
 #include <QPushButton>
@@ -33,6 +34,8 @@ class NavTree : public QTreeWidget {
   void set_library_shortcuts_visible(bool visible);
   bool library_shortcuts_visible() const { return shortcuts_visible_; }
   // Replaces the artist list, keeping the selected artist if it is still there.
+  void set_artist_icon(const std::string& name, const QIcon& icon);
+  bool select_artist(const std::string& name);  // false if the list doesn't have them
   void set_artists(const std::vector<ArtistSummary>& artists, const std::map<std::string, QIcon>& icons = {});
  signals:
   void selectionChanged();
@@ -53,6 +56,7 @@ class NavTree : public QTreeWidget {
   QTreeWidgetItem* playlists_header_ = nullptr;
   QTreeWidgetItem* new_playlist_ = nullptr;
   QTreeWidgetItem* artists_header_ = nullptr;
+  QHash<QString, QTreeWidgetItem*> artist_items_;
   QWidget* shortcuts_panel_ = nullptr;
   QPushButton* source_buttons_[3]{};
   NavSource source_ = NavSource::AllMusic;

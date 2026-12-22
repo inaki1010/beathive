@@ -19,6 +19,7 @@ class PlaylistsView : public QWidget {
 
  signals:
   void newRequested();
+  void newSmartRequested();
   void importRequested();
 
  private:

@@ -29,9 +29,10 @@ PlaylistsView::PlaylistsView(CoverCache& covers, QWidget* parent) : QWidget(pare
   meta_ = new QLabel(head);
   meta_->setObjectName("np_album");
   auto* import = new QPushButton(tr("Import M3U…"), head);
+  auto* smart = new QPushButton(tr("New Smart Playlist"), head);
   auto* create = new QPushButton(tr("New Playlist"), head);
   create->setProperty("accent", true);
-  for (auto* b : {import, create}) b->setCursor(Qt::PointingHandCursor);
+  for (auto* b : {import, smart, create}) b->setCursor(Qt::PointingHandCursor);
 
   auto* names = new QVBoxLayout;
   names->setSpacing(2);
@@ -42,6 +43,7 @@ PlaylistsView::PlaylistsView(CoverCache& covers, QWidget* parent) : QWidget(pare
   hl->setSpacing(10);
   hl->addLayout(names, 1);
   hl->addWidget(import, 0, Qt::AlignVCenter);
+  hl->addWidget(smart, 0, Qt::AlignVCenter);
   hl->addWidget(create, 0, Qt::AlignVCenter);
 
   grid_ = new TileGrid(covers, [](int) { return DetailData{}; }, this);
@@ -53,6 +55,7 @@ PlaylistsView::PlaylistsView(CoverCache& covers, QWidget* parent) : QWidget(pare
   lay->addWidget(grid_, 1);
 
   connect(create, &QPushButton::clicked, this, &PlaylistsView::newRequested);
+  connect(smart, &QPushButton::clicked, this, &PlaylistsView::newSmartRequested);
   connect(import, &QPushButton::clicked, this, &PlaylistsView::importRequested);
 }
 

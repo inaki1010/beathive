@@ -22,13 +22,13 @@ struct EnumNames {
   }
 };
 
-constexpr EnumNames<RuleField, 15> kFields{{{
+constexpr EnumNames<RuleField, 16> kFields{{{
     {RuleField::Title, "title"}, {RuleField::Artist, "artist"}, {RuleField::AlbumArtist, "album_artist"},
     {RuleField::Album, "album"}, {RuleField::Genre, "genre"}, {RuleField::Composer, "composer"},
     {RuleField::Comment, "comment"}, {RuleField::Codec, "codec"}, {RuleField::Year, "year"},
     {RuleField::Rating, "rating"}, {RuleField::PlayCount, "play_count"}, {RuleField::BitrateKbps, "bitrate_kbps"},
     {RuleField::DurationSeconds, "duration_seconds"}, {RuleField::DateAdded, "date_added"},
-    {RuleField::LastPlayed, "last_played"}}}};
+    {RuleField::LastPlayed, "last_played"}, {RuleField::Loved, "loved"}}}};
 
 constexpr EnumNames<RuleOp, 10> kOps{{{
     {RuleOp::Contains, "contains"}, {RuleOp::NotContains, "not_contains"}, {RuleOp::Is, "is"},

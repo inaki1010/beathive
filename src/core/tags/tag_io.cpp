@@ -223,7 +223,9 @@ Result<void> write_in_place(const std::filesystem::path& file, const TagData& t,
   set_text(m, "REPLAYGAIN_ALBUM_PEAK", rg.album_peak ? format_double("%.6f", *rg.album_peak) : "");
 
   ref.file()->setProperties(m);
-  if (cover) {
+  if (cover && cover->data.empty()) {
+    ref.file()->setComplexProperties("PICTURE", {});
+  } else if (cover) {
     TagLib::VariantMap picture;
     TagLib::ByteVector bytes(reinterpret_cast<const char*>(cover->data.data()), static_cast<unsigned int>(cover->data.size()));
     picture.insert("data", TagLib::Variant(bytes));

@@ -31,6 +31,7 @@ std::optional<std::int64_t> numeric_value(RuleField f, const Track& t) {
     case RuleField::PlayCount: return t.lib.play_count;
     case RuleField::BitrateKbps: return t.audio.bitrate_kbps;
     case RuleField::DurationSeconds: return t.audio.duration.count() / 1000;
+    case RuleField::Loved: return t.lib.loved ? 1 : 0;
     default: return std::nullopt;
   }
 }

@@ -22,6 +22,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <mutex>
 
 #include "core/playback/audio_output.hpp"
 
@@ -115,6 +116,7 @@ class MiniaudioOutput final : public IAudioOutput {
   }
 
   Result<void> init_context() {
+    std::lock_guard lk(ctx_mu_);  // devices() is asked for from the UI thread
     if (ctx_ok_) return {};
     ma_backend null_only[] = {ma_backend_null};
     ma_result rc = null_backend_ ? ma_context_init(null_only, 1, nullptr, &ctx_)
@@ -132,6 +134,7 @@ class MiniaudioOutput final : public IAudioOutput {
   ma_context ctx_{};
   ma_device device_{};
   bool ctx_ok_ = false;
+  std::mutex ctx_mu_;
   bool open_ = false;
   RenderFn render_;
 };

@@ -17,7 +17,11 @@ class LibraryService : public QObject {
   ~LibraryService() override;
 
   bool scanning() const { return scanning_; }
-  void scan_all();     // no-op if a scan is already running
+  // No-op if a scan is already running. A quiet scan is one nobody asked for (a folder changed).
+  void scan_all(bool quiet = false);
+  bool quiet() const { return quiet_; }
+  // Whether the last finished scan changed anything in the library.
+  bool last_changed() const { return last_changed_; }
   void cancel();
 
  signals:
@@ -29,6 +33,7 @@ class LibraryService : public QObject {
   void run();
 
   std::filesystem::path db_path_;
+  bool quiet_ = false, last_changed_ = false;
   std::jthread worker_;
   std::atomic<bool> scanning_{false};
 };

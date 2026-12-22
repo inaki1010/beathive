@@ -10,11 +10,12 @@ add_library(bh_ui STATIC
   cover_cache.cpp
   cover_picker.cpp
   equalizer_dialog.cpp
-  filter_browser.cpp
+  folder_watcher.cpp
   genres_view.cpp
   personalize_dialog.cpp
   playlists_view.cpp
   glyphs.cpp
+  home_view.cpp
   library_dialog.cpp
   library_service.cpp
   library_sort.cpp
@@ -23,12 +24,18 @@ add_library(bh_ui STATIC
   lyrics_service.cpp
   online_cover_service.cpp
   main_window.cpp
+  main_window_extras.cpp
+  mini_player.cpp
   nav_tree.cpp
   now_playing_panel.cpp
   now_playing_stage.cpp
   spectrum.cpp
   playback_bridge.cpp
   queue_model.cpp
+  quick_launcher.cpp
+  smart_playlist_dialog.cpp
+  stats_dialog.cpp
+  tag_editor.cpp
   theme.cpp
   tile_grid.cpp
   track_cache.cpp

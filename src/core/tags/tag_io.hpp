@@ -31,7 +31,8 @@ bool is_supported_extension(const std::filesystem::path& p);
 Result<TagFile> read_tags(const std::filesystem::path& file, ReadOptions opt = {});
 
 // Writes the editable fields of `tags` into the file, leaving unrelated
-// properties and embedded pictures untouched.
+// properties and embedded pictures untouched. A `cover` replaces the embedded pictures; one with
+// no data removes them.
 //
 // With `replace_whole_file`, the tags are written into a copy that then replaces the original in
 // one rename, so a reader that has the file open (the player) keeps reading the old, unchanged

@@ -4,7 +4,6 @@
 
 #include "db_test_util.hpp"
 #include "ui/tile_grid.hpp"
-#include "ui/filter_browser.hpp"
 #include "ui/queue_model.hpp"
 #include "ui/track_table_model.hpp"
 
@@ -91,46 +90,6 @@ TEST_CASE("sortable columns map to library sort fields") {
   CHECK(TrackTableModel::sort_field(TrackTableModel::DateAdded) == SortField::DateAdded);
   CHECK(TrackTableModel::sort_field(TrackTableModel::Duration) == SortField::Duration);
   CHECK_FALSE(TrackTableModel::sort_field(TrackTableModel::Codec));
-}
-
-TEST_CASE("filter browser cascades and reports the combined filter") {
-  auto d = open_db();
-  add_tracks(d);
-  FilterBrowser fb(d);
-  fb.set_base({});
-
-  auto lists = fb.findChildren<QListWidget*>();
-  REQUIRE(lists.size() == 3);
-  auto *genres = lists[0], *artists = lists[1], *albums = lists[2];
-  CHECK(genres->count() == 1 + 3);   // All + Electronic, House, Pop
-  CHECK(artists->count() == 1 + 2);  // All + Daft Punk, Michael Jackson
-  CHECK(albums->count() == 1 + 3);   // All + Discovery, Thriller, [Unknown Album]
-
-  QSignalSpy spy(&fb, &FilterBrowser::filterChanged);
-  genres->item(3)->setSelected(true);  // Pop
-  CHECK(spy.count() == 1);
-  CHECK(artists->count() == 1 + 1);  // only Michael Jackson has Pop
-  CHECK(artists->item(1)->text() == "Michael Jackson");
-  CHECK(fb.filter().genres == std::vector<std::string>{"Pop"});
-
-  artists->item(1)->setSelected(true);
-  CHECK(albums->count() == 1 + 1);
-  CHECK(fb.filter().artists == std::vector<std::string>{"Michael Jackson"});
-
-  albums->item(1)->setSelected(true);
-  auto f = fb.filter();
-  CHECK(f.album == "Thriller");
-  CHECK(f.album_artist == "Michael Jackson");
-
-  // Resulting filter really selects that album.
-  CHECK(db::Query(d).tracks(f)->size() == 1);
-
-  // Changing the base (e.g. a search) rebuilds the lists but keeps selections that still apply.
-  db::TrackFilter base;
-  base.search = "thriller";
-  fb.set_base(base);
-  CHECK(genres->count() == 1 + 1);
-  CHECK(fb.filter().genres == std::vector<std::string>{"Pop"});
 }
 
 TEST_CASE("queue model shows the queue and highlights what is playing") {

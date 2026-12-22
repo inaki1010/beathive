@@ -91,6 +91,41 @@ void paint_glyph(QPainter& p, Glyph g, const QRectF& r, const QColor& c, int lev
       stroke();
       p.drawPolyline(poly({{14.5, 5.5}, {8, 12}, {14.5, 18.5}}));
       break;
+    case Glyph::Forward:
+      stroke();
+      p.drawPolyline(poly({{9.5, 5.5}, {16, 12}, {9.5, 18.5}}));
+      break;
+    case Glyph::Expand:
+      stroke();
+      p.drawPolyline(poly({{13.5, 5}, {19, 5}, {19, 10.5}}));
+      p.drawPolyline(poly({{10.5, 19}, {5, 19}, {5, 13.5}}));
+      p.drawLine(QPointF(19, 5), QPointF(13.4, 10.6));
+      p.drawLine(QPointF(5, 19), QPointF(10.6, 13.4));
+      break;
+    case Glyph::Home:
+      stroke();
+      p.drawPolyline(poly({{3.8, 11.4}, {12, 4.4}, {20.2, 11.4}}));
+      p.drawPolyline(poly({{6.2, 10}, {6.2, 19.2}, {17.8, 19.2}, {17.8, 10}}));
+      break;
+    case Glyph::Sparkle: {
+      QPainterPath spark;
+      spark.moveTo(12, 3);
+      spark.quadTo(12.6, 11.4, 21, 12);
+      spark.quadTo(12.6, 12.6, 12, 21);
+      spark.quadTo(11.4, 12.6, 3, 12);
+      spark.quadTo(11.4, 11.4, 12, 3);
+      solid();
+      p.drawPath(spark);
+      break;
+    }
+    case Glyph::Moon: {
+      QPainterPath moon, bite;
+      moon.addEllipse(QPointF(11.4, 12.4), 8, 8);
+      bite.addEllipse(QPointF(15.6, 8.8), 7, 7);
+      solid();
+      p.drawPath(moon.subtracted(bite));
+      break;
+    }
     case Glyph::Prev:
       solid();
       p.drawRoundedRect(QRectF(5.2, 5.6, 2.5, 12.8), 1, 1);

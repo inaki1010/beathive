@@ -13,6 +13,7 @@ enum class RuleField {
   Title, Artist, AlbumArtist, Album, Genre, Composer, Comment, Codec,  // text
   Year, Rating, PlayCount, BitrateKbps, DurationSeconds,               // numeric
   DateAdded, LastPlayed,                                               // date
+  Loved,                                                               // numeric: 1 = hearted, 0 = not
 };
 
 enum class RuleOp {

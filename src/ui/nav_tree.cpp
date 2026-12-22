@@ -86,7 +86,11 @@ NavTree::NavTree(QWidget* parent) : QTreeWidget(parent) {
     button->setCursor(Qt::PointingHandCursor);
     button->setMinimumHeight(30);
     shortcuts_layout->addWidget(button);
-    connect(button, &QPushButton::clicked, this, [this, source = kSources[i]] { select(source); });
+    connect(button, &QPushButton::clicked, this, [this, source = kSources[i]] {
+      const bool same = !current_artist() && !current_playlist() && source_ == source;
+      select(source);
+      if (same) emit selectionChanged();  // still means "show me that", e.g. from Home
+    });
   }
   shortcuts_layout->addStretch(1);
   shortcuts_panel_->setGeometry(0, height() - kShortcutsHeight, width(), kShortcutsHeight);
@@ -206,11 +210,13 @@ void NavTree::set_artists(const std::vector<ArtistSummary>& artists, const std::
   const auto keep = current_artist();
   QSignalBlocker block(this);
   setUpdatesEnabled(false);
+  artist_items_.clear();
   qDeleteAll(artists_header_->takeChildren());
   QTreeWidgetItem* reselect = nullptr;
   for (const auto& a : artists) {
     auto* it = new QTreeWidgetItem(artists_header_, QStringList(a.name.empty() ? tr("[Unknown Artist]") : qs(a.name)));
     it->setData(0, kArtistRole, qs(a.name));
+    artist_items_.insert(qs(a.name), it);
     if (auto icon = icons.find(a.name); icon != icons.end()) it->setIcon(0, icon->second);
     it->setSizeHint(0, QSize(0, 58));
     it->setToolTip(0, tr("%1 albums · %2 tracks").arg(a.album_count).arg(a.track_count));
@@ -222,6 +228,19 @@ void NavTree::set_artists(const std::vector<ArtistSummary>& artists, const std::
   setUpdatesEnabled(true);
   block.unblock();
   if (lost) emit selectionChanged();  // the artist vanished (e.g. a search): fall back to everything
+}
+
+void NavTree::set_artist_icon(const std::string& name, const QIcon& icon) {
+  if (auto* it = artist_items_.value(qs(name))) it->setIcon(0, icon);
+}
+
+bool NavTree::select_artist(const std::string& name) {
+  auto* it = artist_items_.value(qs(name));
+  if (!it) return false;
+  if (it != currentItem()) setCurrentItem(it);
+  else emit selectionChanged();
+  scrollToItem(it);
+  return true;
 }
 
 void NavTree::select(NavSource s) {
